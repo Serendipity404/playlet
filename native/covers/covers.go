@@ -1,0 +1,281 @@
+// Package covers fetches, caches and transcodes artwork through the source's
+// configured proxy route. HEIC and oversized images are normalized to JPEG.
+package covers
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"image"
+	"image/jpeg"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gen2brain/h265/heic"
+	"golang.org/x/image/draw"
+
+	"playlet/netx"
+)
+
+const (
+	MaxBytes     = 20 << 20
+	memoryBytes  = 4 << 20
+	memoryItems  = 64
+	side         = 720
+	jpegQuality  = 82
+	cacheFolder  = "covers-jpeg"
+	fetchTimeout = 20 * time.Second
+)
+
+type call struct {
+	done chan struct{}
+	data []byte
+	err  error
+}
+
+type Service struct {
+	dir      string
+	net      *netx.Manager
+	mu       sync.Mutex
+	memory   map[string][]byte
+	order    []string
+	inflight map[string]*call
+}
+
+func New(dir string, network *netx.Manager) *Service {
+	return &Service{dir: dir, net: network, memory: map[string][]byte{}, inflight: map[string]*call{}}
+}
+
+func Key(source, id, address string) string {
+	sum := sha256.Sum256([]byte(source + "|" + id + "|" + address))
+	return hex.EncodeToString(sum[:])
+}
+
+// Get returns JPEG/PNG/etc artwork bytes for the requested remote URL. The
+// network request uses the proxy route of source.
+func (s *Service) Get(ctx context.Context, source, address string, force bool) ([]byte, error) {
+	return s.GetWithClient(ctx, source, address, force, nil)
+}
+
+func (s *Service) GetWithClient(ctx context.Context, source, address string, force bool, clientFor func(*url.URL) (*http.Client, error)) ([]byte, error) {
+	address = strings.TrimSpace(address)
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, errors.New("封面地址无效")
+	}
+	key := Key(source, "", address)
+	if !force {
+		s.mu.Lock()
+		if data, ok := s.memory[key]; ok {
+			s.mu.Unlock()
+			return data, nil
+		}
+		s.mu.Unlock()
+		if data, ok := s.readDisk(key); ok {
+			s.mu.Lock()
+			s.rememberLocked(key, data)
+			s.mu.Unlock()
+			return data, nil
+		}
+	}
+	s.mu.Lock()
+	if c, ok := s.inflight[key]; ok {
+		s.mu.Unlock()
+		select {
+		case <-c.done:
+			return c.data, c.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	c := &call{done: make(chan struct{})}
+	s.inflight[key] = c
+	s.mu.Unlock()
+
+	data, err := s.fetchAndTranscode(ctx, source, address, clientFor)
+	if err == nil {
+		s.writeDisk(key, data)
+		s.mu.Lock()
+		s.rememberLocked(key, data)
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	c.data, c.err = data, err
+	delete(s.inflight, key)
+	close(c.done)
+	s.mu.Unlock()
+	return data, err
+}
+
+func (s *Service) fetchAndTranscode(ctx context.Context, source, address string, clientFor func(*url.URL) (*http.Client, error)) ([]byte, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, errors.New("封面地址无效")
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
+	req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/heic,image/*,*/*;q=0.8")
+	client := http.DefaultClient
+	if clientFor != nil {
+		client, err = clientFor(req.URL)
+		if err != nil {
+			return nil, err
+		}
+	} else if s.net != nil {
+		client = s.net.Client(source)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, errors.New("封面加载失败")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New("封面加载失败")
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxBytes+1))
+	if err != nil || len(raw) == 0 {
+		return nil, errors.New("封面加载失败")
+	}
+	if len(raw) > MaxBytes {
+		return nil, errors.New("封面过大")
+	}
+	heicFlag := strings.Contains(strings.ToLower(address), ".heic") || strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "heic")
+	return Transcode(raw, heicFlag)
+}
+
+// IsHEIC checks the ISO-BMFF ftyp brand for HEIC/HEIF images.
+func IsHEIC(data []byte) bool {
+	if len(data) < 12 || string(data[4:8]) != "ftyp" {
+		return false
+	}
+	brand := string(data[8:12])
+	return brand == "heic" || brand == "heix" || brand == "hevc" || brand == "hevx" || brand == "mif1" || brand == "msf1"
+}
+
+func Transcode(data []byte, heicFlag bool) ([]byte, error) {
+	if len(data) == 0 {
+		return nil, errors.New("封面为空")
+	}
+	if !heicFlag && !IsHEIC(data) {
+		return data, nil
+	}
+	img, err := heic.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, errors.New("封面解码失败")
+	}
+	return EncodeJPEG(img)
+}
+
+func EncodeJPEG(img image.Image) ([]byte, error) {
+	bounds := img.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	if width <= 0 || height <= 0 {
+		return nil, errors.New("封面尺寸无效")
+	}
+	if width > side || height > side {
+		nextW, nextH := side, (height*side+width/2)/width
+		if height > width {
+			nextH, nextW = side, (width*side+height/2)/height
+		}
+		if nextW < 1 {
+			nextW = 1
+		}
+		if nextH < 1 {
+			nextH = 1
+		}
+		dst := image.NewRGBA(image.Rect(0, 0, nextW, nextH))
+		draw.CatmullRom.Scale(dst, dst.Bounds(), img, bounds, draw.Over, nil)
+		img = dst
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: jpegQuality}); err != nil {
+		return nil, errors.New("封面编码失败")
+	}
+	return buf.Bytes(), nil
+}
+
+func (s *Service) rememberLocked(key string, data []byte) {
+	if len(data) == 0 || len(data) > memoryBytes {
+		return
+	}
+	if _, exists := s.memory[key]; !exists {
+		s.order = append(s.order, key)
+	}
+	s.memory[key] = data
+	for len(s.order) > memoryItems {
+		delete(s.memory, s.order[0])
+		s.order = s.order[1:]
+	}
+}
+
+func cacheDir(dir string) string { return filepath.Join(dir, "cache", cacheFolder) }
+
+func (s *Service) readDisk(key string) ([]byte, bool) {
+	if s.dir == "" {
+		return nil, false
+	}
+	path := filepath.Join(cacheDir(s.dir), key+".jpg")
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > MaxBytes {
+		return nil, false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return nil, false
+	}
+	return data, true
+}
+
+func (s *Service) writeDisk(key string, data []byte) {
+	if s.dir == "" || len(data) == 0 || len(data) > MaxBytes {
+		return
+	}
+	folder := cacheDir(s.dir)
+	if os.MkdirAll(folder, 0o700) != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(folder, ".cover-*.tmp")
+	if err != nil {
+		return
+	}
+	name := tmp.Name()
+	_, werr := tmp.Write(data)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil || os.Rename(name, filepath.Join(folder, key+".jpg")) != nil {
+		_ = os.Remove(name)
+	}
+}
+
+func (s *Service) Clear() {
+	s.mu.Lock()
+	s.memory = map[string][]byte{}
+	s.order = nil
+	s.mu.Unlock()
+	if s.dir != "" {
+		_ = os.RemoveAll(cacheDir(s.dir))
+	}
+}
+
+// DiskBytes returns the total cache size for the storage screen.
+func (s *Service) DiskBytes() int64 {
+	if s.dir == "" {
+		return 0
+	}
+	var total int64
+	entries, _ := os.ReadDir(cacheDir(s.dir))
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && info.Mode().IsRegular() {
+			total += info.Size()
+		}
+	}
+	return total
+}

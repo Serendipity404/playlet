@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="sunset" x1=".12" x2=".83" y1="0" y2="1">
+      <stop stop-color="#ff994d"/><stop offset=".55" stop-color="#ff603d"/><stop offset="1" stop-color="#ef3739"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="35" fill="url(#sunset)"/>
+  <path fill="#9e2731" opacity=".48" d="M36 42L65 26L105 51Q117 59 105 68L49 106Q36 113 36 97Z"/>
+  <path fill="#fff8ed" fill-rule="evenodd" d="M30 34Q30 17 46 26L95 54Q112 64 95 74L46 102Q30 111 30 94ZM50 49V79L76 64Z"/>
+  <path d="M30 94Q30 111 46 102L69 89L51 78Z" fill="#ffe3bb"/>
+</svg>

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Playlet Family",
+  "mainBinaryName": "playlet-family",
+  "identifier": "app.playlet.desktop.family",
+  "build": { "features": ["family"] },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Playlet 家庭版",
+        "width": 1200,
+        "height": 800
+      }
+    ]
+  }
+}

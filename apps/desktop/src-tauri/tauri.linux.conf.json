@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "shortDescription": "Playlet personal video library and player",
+    "longDescription": "Playlet 个人影视库，支持播放、收藏、离线观看和局域网同步。",
+    "linux": {
+      "deb": {
+        "depends": ["gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav"],
+        "recommends": ["fonts-noto-cjk"]
+      }
+    },
+    "resources": { "binaries/libplaylet.so": "binaries/libplaylet.so" }
+  }
+}

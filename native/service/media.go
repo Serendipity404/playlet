@@ -1,0 +1,194 @@
+package service
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"strings"
+
+	"playlet/store"
+)
+
+func dramaSource(d Params) string {
+	src := text(d, "source")
+	if src == "" {
+		if id := text(d, "id"); strings.Contains(id, ":") {
+			src = strings.SplitN(id, ":", 2)[0]
+		}
+	}
+	return src
+}
+
+func validDrama(u store.User, src string, d Params) error {
+	id := text(d, "id")
+	if src == "" || !strings.HasPrefix(id, src+":") || len(id) <= len(src)+1 {
+		return errors.New("剧目标识无效")
+	}
+	if !u.Can(src) {
+		return denied
+	}
+	return nil
+}
+
+func (a *application) mediaRequest(u store.User, p Params) string {
+	action, owner := text(p, "action"), text(p, "session")
+	ctx := context.Background()
+	if key := readKey(p); key != "" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		read := &pendingRead{cancel: cancel}
+		if old, ok := a.devices.reads.Swap(key, read); ok {
+			old.(*pendingRead).cancel()
+		}
+		defer func() { a.devices.reads.CompareAndDelete(key, read); cancel() }()
+	}
+	switch action {
+	case "categories":
+		src := text(p, "source")
+		if src == "" {
+			return fail("缺少站源")
+		}
+		if !a.canUseSource(u, src) {
+			return result(nil, denied)
+		}
+		data, err := a.eng.Categories(ctx, src)
+		return result(data, err)
+	case "catalog":
+		src := text(p, "source")
+		if src == "" || !a.canUseSource(u, src) {
+			return result(nil, denied)
+		}
+		page := int(numberValue(p["page"]))
+		if page < 1 {
+			page = 1
+		}
+		data, err := a.eng.Catalog(ctx, src, text(p, "query"), text(p, "category"), page)
+		if err != nil {
+			return result(nil, err)
+		}
+		data["source"] = src
+		return result(data, nil)
+	case "suggestions":
+		return result(Params{"items": []any{}}, nil)
+	case "rankings", "rankingBoards":
+		return result(Params{"items": []any{}}, nil)
+	case "cover":
+		d := object(p["drama"])
+		src := dramaSource(d)
+		if err := validDrama(u, src, d); err != nil {
+			return result(nil, err)
+		}
+		if !a.canUseSource(u, src) {
+			return result(nil, denied)
+		}
+		address := text(d, "cover")
+		if address == "" {
+			return result(Params{"bytes": ""}, errors.New("没有封面"))
+		}
+		bytes, err := a.eng.Cover(ctx, src, address, p["force"] == true)
+		if err != nil {
+			return result(nil, err)
+		}
+		return result(Params{"bytes": base64.StdEncoding.EncodeToString(bytes)}, nil)
+	case "detail", "metadata":
+		d := object(p["drama"])
+		src := dramaSource(d)
+		if err := validDrama(u, src, d); err != nil {
+			return result(nil, err)
+		}
+		if !a.canUseSource(u, src) {
+			return result(nil, denied)
+		}
+		data, err := a.eng.Detail(ctx, src, d)
+		if err != nil {
+			return result(nil, err)
+		}
+		return result(data, nil)
+	case "followCheck":
+		d := object(p["drama"])
+		src := dramaSource(d)
+		if err := validDrama(u, src, d); err != nil {
+			return result(nil, err)
+		}
+		if !a.canUseSource(u, src) {
+			return result(nil, denied)
+		}
+		data, err := a.eng.Detail(ctx, src, d)
+		if err != nil {
+			return result(nil, err)
+		}
+		// Return the refreshed drama in the shape stored in the library.
+		out := Params{"drama": data["drama"]}
+		if warning, ok := data["warning"]; ok {
+			out["warning"] = warning
+		}
+		return result(out, nil)
+	case "resolve":
+		d, chapter := object(p["drama"]), object(p["chapter"])
+		src := dramaSource(d)
+		if err := validDrama(u, src, d); err != nil {
+			return result(nil, err)
+		}
+		if !a.canUseSource(u, src) {
+			return result(nil, denied)
+		}
+		if text(chapter, "id") == "" {
+			return fail("分集标识无效")
+		}
+		index, quality := int(numberValue(p["index"])), int(numberValue(p["quality"]))
+		plan, err := a.eng.Resolve(ctx, owner, src, d, chapter, index, quality)
+		if err != nil {
+			return result(nil, err)
+		}
+		return a.track(owner, src, plan)
+	case "fallback":
+		token := text(p, "playbackSession")
+		v, ok := a.players.Load(token)
+		if !ok || v.(playback).owner != owner {
+			return result(nil, denied)
+		}
+		plan, err := a.eng.Fallback(owner, token)
+		if err != nil {
+			return result(nil, err)
+		}
+		return result(plan, nil)
+	case "release":
+		token := text(p, "playbackSession")
+		v, ok := a.players.Load(token)
+		if !ok || v.(playback).owner != owner {
+			return result(nil, denied)
+		}
+		a.players.Delete(token)
+		a.eng.Release(owner, token)
+		return result(true, nil)
+	case "danmaku":
+		token := text(p, "playbackSession")
+		v, ok := a.players.Load(token)
+		if !ok || v.(playback).owner != owner {
+			return result(nil, denied)
+		}
+		duration := int(numberValue(p["durationMs"]))
+		if duration < 0 {
+			duration = 0
+		}
+		data, err := a.eng.Danmaku(ctx, owner, token, duration)
+		return result(data, err)
+	case "localPlayback":
+		return a.localPlayback(u, p)
+	case "cast":
+		return a.cast(p)
+	case "downloads", "enqueueDownloads", "controlDownloads":
+		return a.downloads(u, p)
+	}
+	return fail("不支持此操作")
+}
+
+type pendingRead struct{ cancel context.CancelFunc }
+
+func (a *application) cancelRead(p Params) string {
+	read, ok := a.devices.reads.LoadAndDelete(readKey(p))
+	if ok {
+		read.(*pendingRead).cancel()
+	}
+	return result(Params{"cancelled": ok}, nil)
+}

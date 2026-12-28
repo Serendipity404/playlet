@@ -1,0 +1,23 @@
+# Outputs and local configuration
+.build/
+dist/
+release/
+**/node_modules/
+**/target/
+**/.dart_tool/
+**/build/
+**/*.iml
+**/.idea/
+**/__pycache__/
+**/*.jks
+**/key.properties
+apps/desktop/src-tauri/binaries/
+apps/desktop/src-tauri/gen/
+apps/android/android/app/src/main/jniLibs/
+.env
+
+# Local source-signing material
+*.pem
+
+# Local planning notes
+plans/

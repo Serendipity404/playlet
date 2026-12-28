@@ -1,0 +1,43 @@
+import { invoke } from '@tauri-apps/api/core'
+
+type CoreResponse<T> = { ok: true; data: T } | { ok: false; error: string }
+
+export type Channel = 'family' | 'personal'
+export interface InitializeResult {
+  version: string
+  hasUsers: boolean
+  channel: Channel
+  adult?: { channel: Channel; family: boolean; configured: boolean; unlocked: boolean }
+}
+
+// The edition is fixed at build time so a family build can never talk to the
+// personal feature set, even when the backend would allow it.
+export const channel: Channel = import.meta.env.VITE_PLAYLET_CHANNEL === 'family' ? 'family' : 'personal'
+export const isFamily = channel === 'family'
+export const channelLabel = isFamily ? '家庭版' : '个人版'
+
+let session = ''
+
+export function setSession(token: string) {
+  session = token
+}
+
+export async function call<T = any>(action: string, params: Record<string, unknown> = {}): Promise<T> {
+  const response = await invoke<CoreResponse<T>>('core_request', {
+    request: { ...params, action, session },
+  }).catch((cause: unknown) => {
+    throw cause instanceof Error ? cause : new Error(String(cause))
+  })
+  if (!response.ok) throw new Error(response.error)
+  return response.data
+}
+
+export async function init() {
+  const result = await call<InitializeResult>('initialize', { family: isFamily })
+  if (result.channel !== channel) throw new Error(`应用与本地核心版本不匹配，请安装${channelLabel}核心`)
+  return result
+}
+
+export function cancelRead(readId: string) {
+  return call<{ cancelled: boolean }>('cancelRead', { readId })
+}

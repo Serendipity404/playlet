@@ -1,0 +1,9 @@
+[
+  {"request":{"action":"catalog","source":"playlet","query":"天光","page":1,"readId":"search"},"data":{"items":[{"id":"playlet:light","title":"天光之间","source":"playlet","sourceId":"light","episodes":2}],"hasMore":false,"page":1}},
+  {"request":{"action":"catalog","source":"playlet","query":"未收录"},"data":{"items":[],"hasMore":false}},
+  {"request":{"action":"detail","drama":{"id":"playlet:light","source":"playlet","title":"天光之间"}},"data":{"chapters":[{"id":"playlet:light:cloud","title":"山间朝霞"},{"id":"playlet:light:sea","title":"海上月升"}]}},
+  {"request":{"action":"catalog","source":"invalid-source"},"failure":true},
+  {"request":{"action":"catalog","source":"playlet","category":"../bad"},"failure":true},
+  {"request":{"action":"detail","drama":{}},"failure":true},
+  {"request":{"action":"deleteAllData"},"failure":true}
+]

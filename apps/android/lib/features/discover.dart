@@ -1,0 +1,533 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../core/core.dart';
+import 'brand.dart';
+import 'detail.dart';
+import 'library.dart';
+
+class Discover extends StatelessWidget {
+  const Discover(this.library, {super.key});
+  final Library library;
+  Future<void> choose(BuildContext context) async {
+    final id = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (context) => ListView(
+        shrinkWrap: true,
+        children: [
+          const ListTile(title: Text('切换站源')),
+          for (final s in library.sources)
+            ListTile(
+              enabled: s['available'] != false,
+              selected: library.selected?['id'] == s['id'],
+              title: Text(s['name']),
+              subtitle: Text(
+                s['available'] == false ? '暂不可用' : s['description'] ?? '',
+              ),
+              trailing: library.selected?['id'] == s['id']
+                  ? const Icon(Icons.check)
+                  : null,
+              onTap: () => Navigator.pop(context, s['id']),
+            ),
+        ],
+      ),
+    );
+    if (id == null || !context.mounted) return;
+    try {
+      await library.preference('source', id);
+    } catch (e) {
+      if (context.mounted) feedbackMessage(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final source = library.selected;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Brand(),
+        actions: [
+          TextButton.icon(
+            onPressed: () => choose(context),
+            icon: const Icon(Icons.expand_more),
+            iconAlignment: IconAlignment.end,
+            label: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: MediaQuery.sizeOf(context).width * .3,
+              ),
+              child: Text(
+                source?['name'] ?? '选择站源',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: source == null
+          ? const Center(child: Notice('暂无可用站源，请联系本机管理员'))
+          : _Catalog(library, source, key: ValueKey(source['id'])),
+    );
+  }
+}
+
+class _ShortFilm extends StatefulWidget {
+  const _ShortFilm(this.library);
+  final Library library;
+  @override
+  State<_ShortFilm> createState() => _ShortFilmState();
+}
+
+class _ShortFilmState extends State<_ShortFilm> {
+  late final film = widget.library.bridge.call('catalog', {
+    'source': 'playlet',
+    'page': 1,
+    'readId': 'studio',
+  });
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: film,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) return Notice(snapshot.error!);
+      if (!snapshot.hasData || items(snapshot.data).isEmpty) {
+        return const SizedBox.shrink();
+      }
+      final drama = items(snapshot.data).first;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Material(
+          borderRadius: BorderRadius.circular(24),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => showDetail(context, widget.library, drama),
+            child: Ink(
+              height: 164,
+              decoration: const BoxDecoration(
+                image: DecorationImage(
+                  image: AssetImage('assets/cloud.jpg'),
+                  fit: BoxFit.cover,
+                ),
+              ),
+              child: Ink(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: [Color(0xdd14151a), Color(0x5014151a)],
+                  ),
+                ),
+                padding: const EdgeInsets.all(20),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Text(
+                            'PLAYLET   /   放映室',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                              letterSpacing: 1.2,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            drama['title'],
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 25,
+                              fontWeight: FontWeight.w900,
+                              color: Colors.white,
+                            ),
+                          ),
+                          Text(
+                            '原创短片  ·  ${drama['episodes']} 集  ·  离线可看',
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const CircleAvatar(
+                      radius: 23,
+                      backgroundColor: accent,
+                      foregroundColor: Colors.black,
+                      child: Icon(Icons.play_arrow_rounded, size: 30),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _Catalog extends StatefulWidget {
+  const _Catalog(this.library, this.source, {super.key});
+  final Library library;
+  final Json source;
+  @override
+  State<_Catalog> createState() => _CatalogState();
+}
+
+class _CatalogState extends State<_Catalog> {
+  static int serial = 0;
+  Library get library => widget.library;
+  String get source => widget.source['id'];
+  final search = TextEditingController();
+  final scroll = ScrollController();
+  List<Json> categories = [], boards = [], results = [];
+  String query = '', category = '', board = '', warning = '';
+  int page = 0;
+  String? readId;
+  bool busy = false, more = false;
+  Object? error;
+  @override
+  void initState() {
+    super.initState();
+    filters('categories');
+    filters('rankingBoards');
+    fetch();
+  }
+
+  Future<void> filters(String action) async {
+    try {
+      final list = items(await library.bridge.call(action, {'source': source}));
+      if (!mounted) return;
+      setState(() {
+        if (action == 'categories') {
+          categories = list.where((c) => c['id'] != '').toList();
+        } else {
+          boards = list.where((b) => b['source'] == source).toList();
+        }
+      });
+    } catch (e) {
+      if (mounted) {
+        feedbackMessage(
+          context,
+          '${action == 'categories' ? '分类' : '榜单'}加载失败 · $e',
+        );
+      }
+    }
+  }
+
+  void cancel() {
+    final id = readId;
+    if (id != null && busy) {
+      unawaited(library.bridge.cancelRead(id).catchError((Object _) {}));
+    }
+  }
+
+  @override
+  void dispose() {
+    cancel();
+    search.dispose();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> fetch({bool next = false, bool force = false}) async {
+    cancel();
+    final id = readId = 'browse${++serial}';
+    if (!next && scroll.hasClients && !force) scroll.jumpTo(0);
+    setState(() {
+      busy = true;
+      error = null;
+      warning = '';
+      if (!next) {
+        results = [];
+        page = 0;
+        more = false;
+      }
+    });
+    try {
+      final data = await library.bridge.call(
+        board.isEmpty ? 'catalog' : 'rankings',
+        {
+          'source': source,
+          'page': page + 1,
+          'force': force,
+          'readId': id,
+          if (board.isEmpty) ...{
+            'query': query,
+            'category': query.isEmpty ? category : '',
+          } else
+            'board': board,
+        },
+      );
+      if (!mounted || readId != id) return;
+      final rows = items(data);
+      results.addAll(rows);
+      more = data['hasMore'] == true && rows.isNotEmpty;
+      warning = data['warning'] ?? '';
+      page++;
+    } catch (e) {
+      if (mounted && readId == id) error = e;
+    } finally {
+      if (mounted && readId == id) setState(() => busy = false);
+    }
+  }
+
+  void select({String text = '', String group = '', String chart = ''}) {
+    query = text.trim();
+    category = group;
+    board = chart;
+    search.text = query;
+    FocusScope.of(context).unfocus();
+    fetch();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final recent = library.recent.firstOrNull;
+    final featured = query.isEmpty && category.isEmpty && board.isEmpty;
+    final title = query.isNotEmpty
+        ? '搜索结果'
+        : board.isNotEmpty
+        ? '人气榜单'
+        : category.isNotEmpty
+        ? '分类精选'
+        : '为你推荐';
+    return RefreshIndicator(
+      onRefresh: () => fetch(force: true),
+      child: CustomScrollView(
+        controller: scroll,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+            sliver: SliverList.list(
+              children: [
+                if (widget.source['search'] != false)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: TextField(
+                      controller: search,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (v) => select(text: v),
+                      decoration: InputDecoration(
+                        hintText: '搜索${widget.source['name']}的剧集',
+                        prefixIcon: IconButton(
+                          tooltip: '搜索',
+                          icon: const Icon(Icons.search),
+                          onPressed: () => select(text: search.text),
+                        ),
+                        suffixIcon: ValueListenableBuilder(
+                          valueListenable: search,
+                          builder: (_, value, _) =>
+                              value.text.isEmpty && query.isEmpty
+                              ? const SizedBox.shrink()
+                              : IconButton(
+                                  tooltip: '清空搜索',
+                                  icon: const Icon(Icons.close),
+                                  onPressed: () => select(),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (featured &&
+                    source != 'playlet' &&
+                    library.source('playlet') != null)
+                  _ShortFilm(library),
+                if (featured && recent != null)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.history),
+                    title: Text(
+                      '继续观看 · ${recent['drama']['title']}',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
+                    subtitle: Text(
+                      '第 ${recent['index']} 集 · ${clock(number(recent['positionMs']))}',
+                    ),
+                    trailing: const Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      size: 16,
+                    ),
+                    onTap: () => showDetail(context, library, recent['drama']),
+                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: Theme.of(context).textTheme.titleLarge
+                            ?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    if (boards.isNotEmpty)
+                      PopupMenuButton<String>(
+                        tooltip: '选择榜单',
+                        onSelected: (v) => select(chart: v),
+                        itemBuilder: (_) => [
+                          for (final b in boards)
+                            PopupMenuItem(
+                              value: b['id'],
+                              child: Text(b['name']),
+                            ),
+                        ],
+                        child: const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.local_fire_department_rounded,
+                                color: accent,
+                              ),
+                              Text('榜单'),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                if (categories.isNotEmpty || !featured)
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      spacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('全部'),
+                          selected: featured,
+                          onSelected: (_) => select(),
+                        ),
+                        for (final c in categories)
+                          ChoiceChip(
+                            label: Text(c['name']),
+                            selected: category == c['id'],
+                            onSelected: (_) => select(group: c['id']),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (warning.isNotEmpty) Notice(warning),
+                const SizedBox(height: 12),
+              ],
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverGrid.builder(
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 168,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 16,
+                childAspectRatio: .58,
+              ),
+              itemCount: results.length,
+              itemBuilder: (context, i) {
+                final row = results[i];
+                final Json drama = board.isEmpty ? row : row['drama'];
+                final badge = board.isEmpty
+                    ? drama['badge'] ?? drama['score'] ?? ''
+                    : 'TOP ${row['rank']}';
+                return InkWell(
+                  onTap: () => showDetail(context, library, drama),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Cover(library.bridge, drama),
+                              if (badge != '')
+                                Positioned(
+                                  top: 0,
+                                  left: 0,
+                                  right: 0,
+                                  child: Align(
+                                    alignment: Alignment.topLeft,
+                                    child: Container(
+                                      decoration: const BoxDecoration(
+                                        color: Color(0xd9211917),
+                                        borderRadius: BorderRadius.only(
+                                          bottomRight: Radius.circular(12),
+                                        ),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 4,
+                                        horizontal: 8,
+                                      ),
+                                      child: Text(
+                                        '$badge',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        drama['title'],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        (row['metric'] ?? '') != ''
+                            ? row['metric']
+                            : number(drama['episodes']) > 0
+                            ? '${drama['episodes']} 集'
+                            : library.sourceName(drama),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Center(
+                child: busy
+                    ? const CircularProgressIndicator()
+                    : error != null
+                    ? Notice(
+                        error!,
+                        retry: () => fetch(next: page > 0, force: true),
+                      )
+                    : more
+                    ? OutlinedButton(
+                        onPressed: () => fetch(next: true),
+                        child: const Text('加载更多'),
+                      )
+                    : results.isEmpty && warning.isEmpty
+                    ? const Notice('没有找到剧集，试试其他关键词或站源')
+                    : const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
