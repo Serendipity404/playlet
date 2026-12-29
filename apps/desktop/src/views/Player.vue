@@ -4,14 +4,16 @@ import { invoke } from '@tauri-apps/api/core'
 import Hls from 'hls.js'
 import {
   ArrowLeft, AudioLines, Cast, ExternalLink, ListVideo, LoaderCircle, Maximize, MessageSquare, Minimize,
-  Monitor, Pause, Play, RefreshCw, SkipBack, SkipForward, Smartphone, VideoOff, Volume2, VolumeX,
+  Monitor, Pause, Play, RefreshCw, ShieldCheck, SkipBack, SkipForward, Smartphone, VideoOff, Volume2, VolumeX,
 } from 'lucide-vue-next'
-import { call } from '../services/core'
+import { call, CoreError } from '../services/core'
 import type { Entry, Plan, Playback, Source } from '../services/media'
-import { activeQuality, episodeAt, feedStepForKey, feedStepForWheel, loadPlan, playbackUrl, playerPreferences, usesHls } from '../services/playback'
+import { activeQuality, danmakuLoader, episodeAt, feedStepForKey, feedStepForWheel, loadPlan, playbackUrl, playerPreferences, usesHls } from '../services/playback'
 import { message } from '../services/request'
+import { needsVerification } from '../services/sourceSession'
 import DanmakuOverlay from '../components/DanmakuOverlay.vue'
 import CastPanel from '../components/CastPanel.vue'
+import SourceVerification from '../components/SourceVerification.vue'
 
 const props = defineProps<Playback & { source?: Source; entries: Entry[] }>()
 const emit = defineEmits<{ close: [] }>()
@@ -30,6 +32,8 @@ const visible = ref(true)
 const playing = ref(false)
 const busy = ref(true)
 const error = ref('')
+const challenge = ref(false)
+const verifySource = ref('')
 const notice = ref('')
 const position = ref(Math.max(0, props.positionMs))
 const duration = ref(0)
@@ -53,6 +57,7 @@ const displayQuality = computed(() => activeQuality(quality.value, plan.value?.q
 const speeds = [...new Set([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, prefs.speed])].sort((a, b) => a - b)
 const panel = ref<'danmaku' | 'cast'>()
 const canDanmaku = computed(() => !props.local && props.source?.danmaku && !!plan.value?.danmakuId)
+const loadDanmaku = danmakuLoader()
 const casting = ref(false)
 let autoplay = true
 let hls: Hls | undefined
@@ -183,6 +188,7 @@ async function select(number: number, start = 0, force = false, playAfterLoad = 
   position.value = start
   duration.value = 0
   error.value = ''
+  challenge.value = false
   busy.value = true
   reveal()
   void nextTick(scrollCurrent)
@@ -201,7 +207,10 @@ async function load(previous?: Plan, cached?: Plan) {
   } catch (cause) {
     // A successful fallback keeps the same gateway session alive on its next route.
     if (previous && !plan.value) release(previous.session)
-    if (id === generation) failed(id, message(cause))
+    if (id === generation) {
+      challenge.value = cause instanceof CoreError && cause.code === 'challenge_required'
+      failed(id, message(cause))
+    }
   }
 }
 function failed(id: number, reason?: string) {
@@ -445,9 +454,9 @@ onBeforeUnmount(() => {
   <section ref="root" class="cinema" :class="{ feed: feedMode }" tabindex="-1" aria-label="视频播放器" @keydown="keydown" @mousemove="reveal">
     <main class="stage" :class="{ idle: playing && !visible && !busy && !panel }">
       <video ref="video" playsinline @click="clickVideo" @dblclick="fullscreen" />
-      <DanmakuOverlay v-if="canDanmaku && plan && duration && prefs.danmaku && !casting && !feedMode" :key="plan.session"
-        :session="plan.session" :duration="duration" :position="position" :playing="playing" :speed="prefs.speed"
-        :opacity="prefs.danmakuOpacity" :size="prefs.danmakuSize" />
+      <DanmakuOverlay v-if="canDanmaku && plan && duration && video" :key="plan.session"
+        :session="plan.session" :duration="duration" :video="video" :load="loadDanmaku"
+        :enabled="prefs.danmaku && !casting && !feedMode" :opacity="prefs.danmakuOpacity" :size="prefs.danmakuSize" />
       <header v-if="feedMode" class="feed-head">
         <button title="返回 (Esc)" @click="close"><ArrowLeft /></button>
         <strong>{{ drama.title }}</strong>
@@ -475,6 +484,7 @@ onBeforeUnmount(() => {
         <strong>{{ error }}</strong>
         <div class="actions">
           <button v-if="chapter" @click="select(index, position, true)"><RefreshCw />重新加载</button>
+          <button v-if="challenge && source && needsVerification(source.id)" class="accent" @click="verifySource = source.id"><ShieldCheck />验证 SupJav 官网</button>
           <button v-if="official" class="accent" @click="openOfficial"><ExternalLink />在红果观看</button>
         </div>
       </div>
@@ -525,6 +535,7 @@ onBeforeUnmount(() => {
         </button>
       </nav>
     </aside>
+    <SourceVerification v-if="verifySource" :source="verifySource" @close="verifySource = ''" @verified="verifySource = ''; select(index, position, true)" />
   </section>
 </template>
 

@@ -24,6 +24,7 @@ type Manifest struct {
 const (
 	ActionCategories = "categories"
 	ActionList       = "list"
+	ActionRankings   = "rankings"
 	ActionSearch     = "search"
 	ActionDetail     = "detail"
 	ActionResolve    = "resolve"
@@ -87,6 +88,25 @@ type ListResult struct {
 	TotalPages int        `json:"totalPages,omitempty"`
 	HasMore    bool       `json:"hasMore,omitempty"`
 	Categories []Category `json:"categories,omitempty"`
+}
+
+type RankingRequest struct {
+	Board string `json:"board,omitempty"`
+	Page  int    `json:"page,omitempty"`
+}
+
+type RankingResult struct {
+	Boards     []Category    `json:"boards,omitempty"`
+	Items      []RankedDrama `json:"items,omitempty"`
+	TotalPages int           `json:"totalPages,omitempty"`
+	HasMore    bool          `json:"hasMore,omitempty"`
+	Warning    string        `json:"warning,omitempty"`
+}
+
+type RankedDrama struct {
+	Rank   int    `json:"rank"`
+	Drama  Drama  `json:"drama"`
+	Metric string `json:"metric,omitempty"`
 }
 
 type Chapter struct {

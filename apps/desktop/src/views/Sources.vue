@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
-import { Check, Download, FileArchive, Plus, RefreshCw } from 'lucide-vue-next'
+import { Check, Download, FileArchive, Plus, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import type { Source } from '../services/media'
 import { channelLabel, isFamily } from '../services/core'
 import { message, useRequest } from '../services/request'
+import { needsVerification } from '../services/sourceSession'
 import LoadState from '../components/LoadState.vue'
 import SourceLogin from '../components/SourceLogin.vue'
+import SourceVerification from '../components/SourceVerification.vue'
 import {
   addRepository, exportModuleZip, installModule, installModules, moduleOrigin, planModules,
   prepareModule, prepareModuleZip, removeRepository, restoreBundledModules, saveExport, setModuleEnabled, setRepositoryEnabled,
@@ -31,6 +33,7 @@ const batchDialog = ref<HTMLDialogElement>()
 const preview = shallowRef<ModulePreview>()
 const trusted = ref(false)
 const removal = ref<{ name: string; source: string }>()
+const verifySource = ref('')
 const progress = ref('')
 const personal = !isFamily
 const storeItems = computed(() => visibleModules(store.data.value?.items, isFamily))
@@ -302,6 +305,7 @@ function confirm() {
           <input type="checkbox" role="switch" :checked="item.enabled !== false" :disabled="busy" :aria-label="`${item.enabled === false ? '启用' : '停用'} ${item.name || item.id}`" @change="toggleModule(item, ($event.target as HTMLInputElement).checked)" />
           {{ item.enabled === false ? '启用' : '停用' }}
         </label>
+        <button v-if="personal && needsVerification(item.id)" class="pl-secondary" :disabled="busy" @click="verifySource = item.id"><ShieldCheck />官网验证</button>
         <button v-if="personal" class="pl-link" :disabled="busy" @click="downloadModule(item)">导出 ZIP</button>
         <button class="pl-link" :disabled="busy" @click="remove(item)">卸载</button>
       </section>
@@ -357,6 +361,7 @@ function confirm() {
         <button class="pl-primary" :disabled="!pending.length" @click="confirmBatch">确认安装全部</button>
       </footer>
     </dialog>
+    <SourceVerification v-if="verifySource" :source="verifySource" @close="verifySource = ''" @verified="verifySource = ''; notice = '已保存官网验证会话'" />
   </template>
 </template>
 <style scoped>

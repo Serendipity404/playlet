@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -48,6 +49,11 @@ class Core {
   final String library;
   bool family;
   String session = '';
+  static const _credentials = FlutterSecureStorage(
+    aOptions: AndroidOptions(resetOnError: false),
+  );
+  String get _credentialKey => 'login.${family ? 'family' : 'personal'}';
+
   Future<Json> init({Directory? directory}) async {
     final root = directory ?? await getApplicationSupportDirectory();
     final data = await call('initialize', {
@@ -67,6 +73,33 @@ class Core {
     }
     return envelope['data'];
   }
+
+  Future<Json?> restoreSession() async {
+    final String? credential;
+    try {
+      credential = await _credentials.read(key: _credentialKey);
+    } catch (_) {
+      throw CoreError('无法读取系统凭证库，请解锁后重试。', 'credential_storage');
+    }
+    if (credential == null) return null;
+    try {
+      return await call('restoreSession', {'credential': credential}) as Json;
+    } on CoreError catch (error) {
+      if (error.code != 'session_invalid') rethrow;
+      try {
+        await clearRecoveryCredential();
+      } catch (_) {
+        // The core has invalidated it. Retry cleanup when storage is available.
+      }
+      return null;
+    }
+  }
+
+  Future<void> saveRecoveryCredential(String credential) =>
+      _credentials.write(key: _credentialKey, value: credential);
+
+  Future<void> clearRecoveryCredential() =>
+      _credentials.delete(key: _credentialKey);
 
   Future<void> cancelRead(String readId) async {
     await call('cancelRead', {'readId': readId});

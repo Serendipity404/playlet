@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ArrowRight, Eye, EyeOff, KeyRound, UserRound, LoaderCircle } from 'lucide-vue-next'
-import { call, channelLabel, init, isFamily, setSession } from './services/core'
-import { adultLock } from './services/adult'
+import { call, channelLabel, CoreError, init, setSession } from './services/core'
 import { message } from './services/request'
 import type { User } from './services/media'
 import LoadState from './components/LoadState.vue'
@@ -17,17 +16,34 @@ const password = ref('')
 const visible = ref(false)
 const busy = ref(false)
 const error = ref('')
+const accountNotice = ref('')
+const initialized = ref(false)
 const user = ref<User>()
+interface LoginResult {
+  session: string
+  user: User
+  credentialWarning?: string
+}
 
 async function start() {
+  ready.value = false
   error.value = ''
   try {
     first.value = register.value = !(await init()).hasUsers
+    initialized.value = true
+    if (!first.value) {
+      const restored = await call<LoginResult | null>('restoreSession')
+      if (restored) enter(restored)
+    }
     ready.value = true
   } catch (cause) { error.value = message(cause) }
 }
 onMounted(start)
-function resetForm() {
+function enter(result: LoginResult) {
+  setSession(result.session)
+  user.value = result.user
+  accountNotice.value = result.credentialWarning ?? ''
+  first.value = false
   visible.value = false
   password.value = name.value = error.value = ''
   register.value = false
@@ -37,11 +53,8 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
-    const result = await call<{ session: string; user: User }>(register.value ? 'register' : 'login', { name: name.value.trim(), password: password.value })
-    setSession(result.session)
-    user.value = result.user
-    first.value = false
-    resetForm()
+    const result = await call<LoginResult>(register.value ? 'register' : 'login', { name: name.value.trim(), password: password.value })
+    enter(result)
   } catch (cause) { error.value = message(cause) }
   finally { busy.value = false }
 }
@@ -49,31 +62,32 @@ async function logout() {
   if (busy.value) return
   busy.value = true
   try {
-    // Locking restricted sources before dropping the session keeps the next
-    // login on a locked personal build.
-    try {
-      if (!isFamily && user.value?.admin) await adultLock()
-    } finally {
-      await call<boolean>('logout')
+    const result = await call<{ credentialWarning?: string }>('logout')
+    accountNotice.value = result?.credentialWarning ?? ''
+  } catch (cause) {
+    if (!(cause instanceof CoreError && cause.code === 'session_invalid')) {
+      accountNotice.value = message(cause)
+      return
     }
-  } catch (cause) { error.value = message(cause) }
-  finally {
-    setSession('')
-    user.value = undefined
-    busy.value = false
-  }
+    accountNotice.value = ''
+  } finally { busy.value = false }
+  setSession('')
+  user.value = undefined
 }
 </script>
 
 <template>
-  <Workspace v-if="user" :key="user.id" :user="user" @account="user = $event" @logout="logout" />
+  <Workspace v-if="user" :key="user.id" :user="user" :account-notice="accountNotice" @account="user = $event" @logout="logout" />
   <main v-else class="pl-auth" data-theme="dark">
     <div class="auth-art">
       <div class="pl-brand"><img src="/mark.svg" alt="" />Playlet</div>
       <div><h2>天光之间</h2><p>Playlet 放映室 · 原创无声短片</p></div>
     </div>
     <div class="auth-body">
-      <LoadState v-if="!ready" :loading="!error" :error="error" @retry="start" />
+      <div v-if="!ready">
+        <LoadState :loading="!error" :error="error" @retry="start" />
+        <button v-if="error && initialized" class="pl-link" type="button" @click="ready = true; error = ''">使用密码登录</button>
+      </div>
       <form v-else @submit.prevent="submit">
         <img class="auth-mark" src="/mark.svg" alt="Playlet" width="44" height="44" />
         <h1>{{ register ? '创建本地账号' : '登录' }} <span class="pl-tag">{{ channelLabel }}</span></h1>
@@ -84,7 +98,7 @@ async function logout() {
         <div class="auth-input"><KeyRound /><input id="password" v-model="password" required minlength="8" maxlength="128" :type="visible ? 'text' : 'password'" :autocomplete="register ? 'new-password' : 'current-password'" placeholder="8 至 128 个字符" />
           <button type="button" class="pl-icon" :aria-label="visible ? '隐藏密码' : '显示密码'" @click="visible = !visible"><EyeOff v-if="visible" /><Eye v-else /></button>
         </div>
-        <div v-if="error" role="alert" class="auth-error">{{ error }}</div>
+        <div v-if="error || accountNotice" role="alert" class="auth-error">{{ error || accountNotice }}</div>
         <button class="pl-primary" :disabled="busy || !name.trim()"><LoaderCircle v-if="busy" class="pl-spin" />{{ register ? '注册并进入' : '登录' }}<ArrowRight /></button>
         <button v-if="!first" class="pl-link" type="button" :disabled="busy" @click="register = !register; password = error = ''; visible = false">{{ register ? '已有账号，返回登录' : '创建本地账号' }}</button>
       </form>

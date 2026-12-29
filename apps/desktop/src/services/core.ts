@@ -1,6 +1,13 @@
 import { invoke } from '@tauri-apps/api/core'
 
-type CoreResponse<T> = { ok: true; data: T } | { ok: false; error: string }
+type CoreResponse<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
+
+export class CoreError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message)
+    this.name = 'CoreError'
+  }
+}
 
 export type Channel = 'family' | 'personal'
 export interface InitializeResult {
@@ -28,7 +35,10 @@ export async function call<T = any>(action: string, params: Record<string, unkno
   }).catch((cause: unknown) => {
     throw cause instanceof Error ? cause : new Error(String(cause))
   })
-  if (!response.ok) throw new Error(response.error)
+  if (!response.ok) {
+    if (response.code) throw new CoreError(response.error, response.code)
+    throw new Error(response.error)
+  }
   return response.data
 }
 

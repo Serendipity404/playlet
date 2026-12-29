@@ -22,7 +22,7 @@ import (
 	lansync "playlet/sync"
 )
 
-const Version = "1.0.4"
+const Version = "1.0.6"
 
 // Channel is set at link time with -X playlet/service.Channel=family.
 var Channel = "personal"
@@ -66,6 +66,13 @@ func result(data any, err error) string {
 	reply := Params{"ok": true, "data": data}
 	if err != nil {
 		reply = Params{"ok": false, "error": err.Error()}
+		if errors.Is(err, store.ErrSession) {
+			reply["code"] = "session_invalid"
+		}
+		var sourceErr *source.SourceError
+		if errors.As(err, &sourceErr) && sourceErr.Code != "" {
+			reply["code"] = sourceErr.Code
+		}
 	}
 	out, e := json.Marshal(reply)
 	if e != nil {
@@ -154,7 +161,7 @@ func Request(raw string) (reply string) {
 	}
 	session := text(p, "session")
 	switch action {
-	case "logout", "register", "login", "updateUser", "adultSetup", "adultUnlock", "adultLock", "addSource", "removeSource", "installModule", "uninstallModule", "enableModule", "disableModule":
+	case "logout", "register", "login", "restoreSession", "updateUser", "adultSetup", "adultUnlock", "adultLock", "addSource", "removeSource", "installModule", "uninstallModule", "enableModule", "disableModule":
 		a.access.Lock()
 		defer a.access.Unlock()
 	default:
@@ -162,7 +169,7 @@ func Request(raw string) (reply string) {
 		defer a.access.RUnlock()
 	}
 	switch action {
-	case "logout", "register", "login", "updateUser":
+	case "logout", "register", "login", "restoreSession", "updateUser":
 		return a.accounts(action, p)
 	case "library", "save", "forget":
 		return result(a.db.Handle(action, p))
@@ -199,9 +206,7 @@ func Request(raw string) (reply string) {
 		return a.cast(p)
 	case "sources":
 		return result(a.visible(user))
-	case "rankingBoards":
-		return result(Params{"items": []any{}}, nil)
-	case "modules", "moduleIndex", "moduleRepositories", "addModuleRepository", "removeModuleRepository", "setModuleRepositoryEnabled", "exportModule", "prepareModule", "installModule", "uninstallModule", "enableModule", "disableModule", "restoreBundledModules", "sourceAccount", "sourceLogin", "sourceLogout", "refreshCatalog", "moduleStore":
+	case "modules", "moduleIndex", "moduleRepositories", "addModuleRepository", "removeModuleRepository", "setModuleRepositoryEnabled", "exportModule", "prepareModule", "installModule", "uninstallModule", "enableModule", "disableModule", "restoreBundledModules", "sourceAccount", "sourceLogin", "sourceLogout", "sourceSessionSave", "sourceSessionClear", "sourceSessionStatus", "refreshCatalog", "moduleStore":
 		if !user.Admin {
 			return result(nil, denied)
 		}
@@ -242,7 +247,7 @@ func (a *application) accounts(action string, p Params) string {
 		return result(nil, err)
 	}
 	switch action {
-	case "register", "login":
+	case "register", "login", "restoreSession":
 		r := object(data)
 		u := r["user"].(store.User)
 		a.sessions.Store(text(r, "session"), u.ID)
@@ -284,6 +289,7 @@ func (a *application) lockSession(id int64, owner string) {
 		}
 	}
 	a.eng.SetAdultUnlocked(a.db.SetAdultAccess(owner, false))
+	_ = a.eng.Sources().ClearWebSessions()
 }
 
 func (a *application) track(owner, source string, data Params) string {

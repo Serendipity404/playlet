@@ -94,6 +94,7 @@ type SourceInfo struct {
 	Description    string   `json:"description,omitempty"`
 	Adult          bool     `json:"adult,omitempty"`
 	ContinuousFeed bool     `json:"continuousFeed,omitempty"`
+	Rankings       bool     `json:"rankings,omitempty"`
 	Capabilities   []string `json:"capabilities,omitempty"`
 	Origin         string   `json:"origin,omitempty"`
 	RepositoryName string   `json:"repositoryName,omitempty"`
@@ -120,6 +121,7 @@ type PreviewInfo struct {
 // Engine owns all source modules, repositories and the hot-update catalog.
 type Engine struct {
 	mu             sync.Mutex
+	sessionMu      sync.RWMutex
 	dir            string
 	net            *netx.Manager
 	family         bool
@@ -130,6 +132,7 @@ type Engine struct {
 	removedBundled map[string]bool
 	catalog        map[string]Catalog
 	warnings       []string
+	sessions       map[string]WebSession
 	officialKey    ed25519.PublicKey
 	adultUnlocked  atomic.Bool
 }
@@ -151,6 +154,7 @@ func OpenWithKey(dir string, network *netx.Manager, family bool, appVersion stri
 	e := &Engine{
 		dir: dir, net: network, family: family, appVersion: appVersion,
 		installed: map[string]*Installed{}, disabled: map[string]bool{}, removedBundled: map[string]bool{}, catalog: map[string]Catalog{},
+		sessions:    map[string]WebSession{},
 		officialKey: officialKey,
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "modules"), 0o700); err != nil {
@@ -164,6 +168,7 @@ func OpenWithKey(dir string, network *netx.Manager, family bool, appVersion stri
 	}
 	e.loadDisabled()
 	e.recoverModules()
+	e.loadSessions()
 	e.installBundledLocked()
 	e.loadInstalled()
 	return e, nil
@@ -302,6 +307,7 @@ func (e *Engine) loadInstalled() {
 				inst.Enabled = false
 				e.warnings = append(e.warnings, fmt.Sprintf("站源 %s 加载失败: %v", manifest.ID, rerr))
 			} else {
+				e.setRuntimeSession(rt, manifest.ID)
 				rt.SetStatePath(filepath.Join(dir, "state.json"))
 				inst.runtime = rt
 			}
@@ -384,7 +390,7 @@ func (e *Engine) sourceListLocked() []SourceInfo {
 			ID: inst.Manifest.ID, Name: inst.Manifest.Name, Version: inst.Manifest.Version,
 			Description: inst.Manifest.Description, Adult: inst.Manifest.Adult,
 			ContinuousFeed: inst.Manifest.ContinuousFeed, Capabilities: inst.Manifest.Capabilities,
-			Origin: inst.Origin, RepositoryName: inst.RepositoryName,
+			Rankings: inst.runtime.rankings, Origin: inst.Origin, RepositoryName: inst.RepositoryName,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -888,6 +894,7 @@ func (e *Engine) installDownloaded(dl downloadedModule) (InstalledView, error) {
 		Enabled: enabled, dir: filepath.Join(e.dir, "modules", dl.manifest.ID),
 	}
 	if enabled {
+		e.setRuntimeSession(testRT, dl.manifest.ID)
 		testRT.SetStatePath(filepath.Join(inst.dir, "state.json"))
 		inst.runtime = testRT
 	} else {
@@ -1182,6 +1189,7 @@ func (e *Engine) Uninstall(id string) error {
 	}
 	delete(e.installed, id)
 	delete(e.disabled, id)
+	_ = e.clearWebSessionLocked(id)
 	return e.saveDisabledLocked()
 }
 
@@ -1234,6 +1242,7 @@ func (e *Engine) SetEnabled(id string, enabled bool) error {
 				inst.LoadError = err.Error()
 				return fmt.Errorf("站源加载失败: %w", err)
 			}
+			e.setRuntimeSession(rt, id)
 			rt.SetStatePath(filepath.Join(inst.dir, "state.json"))
 			inst.runtime = rt
 			inst.LoadError = ""

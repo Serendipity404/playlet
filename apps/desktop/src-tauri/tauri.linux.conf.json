@@ -5,7 +5,7 @@
     "linux": {
       "deb": {
         "depends": ["gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav"],
-        "recommends": ["fonts-noto-cjk"]
+        "recommends": ["fonts-noto-cjk", "gnome-keyring"]
       }
     },
     "resources": { "binaries/libplaylet.so": "binaries/libplaylet.so" }

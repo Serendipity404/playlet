@@ -24,6 +24,7 @@ const (
 	CodeFamilyLock  = "family_restricted"
 	CodeAdultLock   = "adult_locked"
 	CodeUnsupported = "unsupported"
+	CodeChallenge   = "challenge_required"
 )
 
 type Envelope struct {

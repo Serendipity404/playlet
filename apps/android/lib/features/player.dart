@@ -6,10 +6,12 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../core/core.dart';
+import '../core/source_session.dart';
 import 'brand.dart';
 import 'cast.dart';
 import 'danmaku.dart';
 import 'library.dart';
+import 'source_session_ui.dart';
 
 const hongguoOrigin = 'https://hongguoduanju.com';
 
@@ -60,6 +62,7 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
   late double _opacity = _bounded('danmakuOpacity', .9, 0, 1);
   late double _size = _bounded('danmakuSize', 18, 12, 36);
   late bool _comments = _preference('danmaku') != false;
+  late final _danmaku = DanmakuLoader(_library.bridge);
   double _bounded(String key, double fallback, double min, double max) {
     final value = _preference(key);
     return value is num && value.isFinite
@@ -93,6 +96,7 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
   int? _scrub;
   String _failure = '';
   bool get _failed => _failure.isNotEmpty;
+  bool _challenge = false;
   bool _switching = false;
   bool _visible = true;
   bool _fullscreen = false;
@@ -210,6 +214,7 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
       _failure = '';
       _switching = false;
       _finished = false;
+      _challenge = false;
     });
     _load(force: retry);
   }
@@ -316,6 +321,7 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
         }
       }
     } on CoreError catch (error) {
+      _challenge = SourceSessionVerifier.isChallenge(error);
       _fail(id, error.message);
     } on TimeoutException {
       _fail(id, '媒体连接超时，请检查网络后重试');
@@ -467,6 +473,7 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
     final video = _video;
     if (video == null || _duration <= 0) return;
     try {
+      setState(() => _scrub = ms.round());
       await video.seekTo(Duration(milliseconds: ms.round()));
       if (id != _generation) return;
       _scrub = null;
@@ -836,6 +843,24 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
                   icon: const Icon(Icons.refresh),
                   label: const Text('重试'),
                 ),
+                if (_challenge &&
+                    !widget.offline &&
+                    SourceSessionVerifier.needsVerification(
+                      '${widget.drama['source'] ?? ''}',
+                    ))
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final sourceId = '${widget.drama['source'] ?? ''}';
+                      final ok = await showSourceVerificationDialog(
+                        context,
+                        _library.bridge,
+                        sourceId,
+                      );
+                      if (ok && mounted) _select(_index, retry: true);
+                    },
+                    icon: const Icon(Icons.verified_user_outlined),
+                    label: const Text('验证 SupJav 官网'),
+                  ),
                 if (official != null)
                   FilledButton.icon(
                     onPressed: () => _openOfficial(official),
@@ -1145,12 +1170,14 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
                     child: VideoPlayer(video),
                   ),
                 ),
-              if (ready && _comments && _hasComments)
+              if (ready && _hasComments)
                 Danmaku(
-                  bridge: _library.bridge,
+                  loader: _danmaku,
+                  video: video,
                   session: _plan!['session'],
-                  position: _position,
                   duration: _duration,
+                  enabled: _comments,
+                  scrubbing: _scrub != null,
                   size: _size,
                   opacity: _opacity,
                 ),

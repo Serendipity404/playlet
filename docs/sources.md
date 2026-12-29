@@ -7,8 +7,9 @@ Playlet 1.0 使用独立设计的站源运行时和分发协议。站源源码�
 - 核心在 Go 内嵌 JavaScript 沙箱（Goja）中同步执行 `main.js`；脚本不能访问文件系统、定时器或非白名单网络。
 - 每个模块包含 `manifest.json`（清单）与 `main.js`。清单字段：`id`、`name`、`version`、`apiVersion`、`minAppVersion`、`adult`、`continuousFeed`、`description`、`hosts`、`capabilities`。回调：`categories`、`list`、`search`、`detail`、`resolve`，可选 `danmaku`、`account`、`login`、`logout`。
 - dns/重定向/播放网关均按 `hosts` 白名单校验；`danmaku` 能力要求解析返回 `danmakuId`，`continuousFeed` 声明开启竖屏刷剧。播放解析可返回多线路 `routes`、清晰度 `qualities`、字幕/弹幕 ID 或 `cencKey`。
-- 默认公开快照包含 6 个非限制级站源：`guipian`、`hanxiaoquan`、`hongguo`、`ikanbot`、`sorani`、`taiquan`；另有核心内置的 `playlet` 放映室。限制级目录单独含 13 个标记 `adult: true` 的站源。红果模块 v1.1.0 起通过 App 接口获取完整剧集/多清晰度线路（支持逐线路 `cencKey`、逐页弹幕），公开页仅作为降级路径；韩小圈 v1.0.2 修复多播放线路分集串线；青空 v1.0.1 支持无后缀 HLS 与备用线路。
-- 当前签名目录的 `updatedAt` 为 `2026-12-29T00:39:00Z`，可用性阶段记录与 1.0.4 验收结果见站源仓库的 [tests/availability.md](https://github.com/Serendipity404/playlet-sources/blob/main/tests/availability.md)。
+- 默认公开快照包含 6 个非限制级站源：`guipian`、`hanxiaoquan`、`hongguo`（1.3.0）、`ikanbot`、`sorani`、`taiquan`；另有核心内置的 `playlet` 放映室。限制级目录单独含 15 个标记 `adult: true` 的站源，包含 Jable 与 SupJav。红果模块 v1.1.0 起通过 App 接口获取完整剧集/多清晰度线路（支持逐线路 `cencKey`、逐页弹幕），公开页仅作为降级路径；1.3.0 增加换批与连续翻页去重；韩小圈 v1.0.2 修复多播放线路分集串线；青空 v1.0.1 支持无后缀 HLS 与备用线路。
+- 当前签名目录的 `updatedAt` 为 `2026-12-29T14:24:58Z`，可用性阶段记录与 1.0.6 验收结果见站源仓库的 [tests/availability.md](https://github.com/Serendipity404/playlet-sources/blob/main/tests/availability.md)。
+- 需要人机验证的站源（如 SupJav）在未通过验证时返回 `challenge_required`。客户端提供应用内 WebView 验证入口或手动 Cookie/User-Agent 入口，验证会话按站源保存在本机，只自动附加到该站源清单允许的主机；不会写入日志、同步或发送到其他域名。
 - 宿主 `crypto` 除通用摘要/编码/AES 外还提供字节安全的十六进制原语（`md5Hex`、`sha256Hex`、`sha512Hex`、`sm3Hex`、`hexToUtf8`、`utf8ToHex`、`base64ToHex`、`hexToBase64`、`aesCbcEncryptRawHex`、`aesCbcDecryptRawHex`）；不增加网络权限，所有请求仍受白名单约束。
 
 ## 签名目录与更新流程
@@ -28,7 +29,7 @@ Playlet 1.0 使用独立设计的站源运行时和分发协议。站源源码�
 2. 用 `node tests/harness.mjs modules/public/<id> tests/fixtures/<id>.json` 跑离线样例；沙箱只提供 `http`、`crypto`、`cookie`、`cache`、`text`、`host` 等宿主对象。
 3. 修改版本号、更新 fixture 与 CHANGELOG 后运行 `python3 tests/run_fixtures.py` 和 `python3 scripts/build_catalog.py`。目录签名需要仓库外的私钥，由发布者在可信环境执行 `PLAYLET_SIGNING_KEY=... python3 scripts/sign_catalog.py`。
 
-真实站点可用性会随网络、风控、账号要求变化；离线 fixture 通过只代表解析逻辑覆盖，不代表站点当前可访问。已知公开站源实测见站源仓库 `tests/availability-public-a.md`。
+真实站点可用性会随网络、风控、账号要求变化；离线 fixture 通过只代表解析逻辑覆盖，不代表站点当前可访问。已知公开站源实测见站源仓库 `tests/availability.md`。
 
 ## 安全边界
 

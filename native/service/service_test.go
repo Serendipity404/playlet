@@ -162,6 +162,30 @@ func TestFamilyChannelBlocksAdultAndCustomRepos(t *testing.T) {
 	}
 }
 
+func TestRankingBoardsRespectSourceAccess(t *testing.T) {
+	resetTestRoot()
+	t.Cleanup(resetTestRoot)
+	invokeRaw(t, "", Params{"action": "initialize", "root": t.TempDir(), "family": Channel == "family"})
+	admin := invokeRaw(t, "", Params{"action": "register", "name": "admin", "password": "test-user-A"})["session"].(string)
+	guestData := invokeRaw(t, "", Params{"action": "register", "name": "guest", "password": "test-user-B"})
+	guest := guestData["session"].(string)
+	boards := itemsMap(invoke(t, admin, Params{"action": "rankingBoards"}))
+	if len(boards) != 4 || boards[0]["source"] != "hongguo" || boards[0]["id"] != "hot-drama" {
+		t.Fatalf("ranking boards: %v", boards)
+	}
+	if boards := itemsMap(invoke(t, admin, Params{"action": "rankingBoards", "source": "playlet"})); len(boards) != 0 {
+		t.Fatalf("unexpected built-in board: %v", boards)
+	}
+	rejectedWith(t, admin, Params{"action": "rankings", "source": "hongguo", "board": "missing"})
+	guestID := objectMap(guestData["user"])["id"]
+	invoke(t, admin, Params{"action": "updateUser", "id": guestID, "admin": false, "download": false, "disabled": false, "sources": []string{"playlet"}})
+	if boards := itemsMap(invoke(t, guest, Params{"action": "rankingBoards"})); len(boards) != 0 {
+		t.Fatalf("guest sees inaccessible boards: %v", boards)
+	}
+	rejectedWith(t, guest, Params{"action": "rankingBoards", "source": "hongguo"})
+	rejectedWith(t, guest, Params{"action": "rankings", "source": "hongguo", "board": "hot-drama"})
+}
+
 func TestProxyConfigValidationAndRoutes(t *testing.T) {
 	resetTestRoot()
 	dir := t.TempDir()

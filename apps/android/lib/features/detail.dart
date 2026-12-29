@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../core/core.dart';
+import '../core/source_session.dart';
 import 'brand.dart';
 import 'downloads.dart';
 import 'library.dart';
 import 'player.dart';
+import 'source_session_ui.dart';
 
 Future<void> showDetail(BuildContext context, Library library, Json drama) =>
     Navigator.push<void>(
@@ -88,12 +90,32 @@ class _DetailState extends State<_Detail> {
         future: detail,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
+            final sourceId = '${widget.drama['source'] ?? ''}';
             return ListView(
               children: [
                 Notice(
                   snapshot.error!,
                   retry: () => setState(() => detail = load()),
                 ),
+                if (SourceSessionVerifier.isChallenge(snapshot.error!) &&
+                    SourceSessionVerifier.needsVerification(sourceId))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        final ok = await showSourceVerificationDialog(
+                          context,
+                          library.bridge,
+                          sourceId,
+                        );
+                        if (ok && mounted) {
+                          setState(() => detail = load());
+                        }
+                      },
+                      icon: const Icon(Icons.verified_user_outlined),
+                      label: const Text('验证 SupJav 官网'),
+                    ),
+                  ),
               ],
             );
           }

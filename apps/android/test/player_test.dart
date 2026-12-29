@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlet/core/core.dart';
+import 'package:playlet/features/danmaku.dart';
 import 'package:playlet/features/library.dart';
 import 'package:playlet/features/player.dart';
 // The video_player plugin exposes its test seam through its platform package.
@@ -17,6 +18,7 @@ class _Bridge extends Core {
   bool delayed = false;
   bool restricted = false;
   bool decrypt = false;
+  bool danmaku = false;
   List<int> planQualities = [540, 360];
   int? forcedPlanQuality;
 
@@ -41,6 +43,7 @@ class _Bridge extends Core {
           'qualities': planQualities,
           'url': 'http://127.0.0.1:8000/test.mp4',
           'format': 'mp4',
+          if (danmaku) 'danmakuId': 'comments',
           if (decrypt)
             'decryptedUrl': 'http://127.0.0.1:8000/test.mp4?decrypt=1',
           'routeIndex': 0,
@@ -63,6 +66,12 @@ class _Bridge extends Core {
                 'key': entry.key,
                 'value': {'value': entry.value},
               },
+          ],
+        };
+      case 'danmaku':
+        return {
+          'items': [
+            {'timeMs': 1000, 'text': '测试弹幕'},
           ],
         };
       case 'sources':
@@ -202,6 +211,51 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump(const Duration(milliseconds: 350));
   }
+
+  test('Danmaku clock interpolates samples and follows transport changes', () {
+    final clock = DanmakuClock()..update(1000, 0, 1);
+    expect(clock.position(16), 1016);
+    expect(clock.position(99), 1099);
+    clock.update(1093, 100, 1);
+    expect(clock.position(100), 1100);
+    expect(clock.position(116), closeTo(1116, 1));
+    clock.update(1197, 200, 0);
+    expect(clock.position(600), 1197);
+    clock.update(600, 600, 0, reset: true);
+    expect(clock.position(999), 600);
+    clock.update(600, 1000, 2);
+    expect(clock.position(1016), 632);
+    expect(clock.position(1500), 1100);
+    clock.update(8000, 1500, .5, reset: true);
+    expect(clock.position(1516), 8008);
+  });
+
+  testWidgets('Danmaku fetch is shared through transport changes', (
+    tester,
+  ) async {
+    bridge.danmaku = true;
+    await show(tester, start: 1800);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(find.byType(Danmaku), findsOneWidget);
+    expect(bridge.requests('danmaku').single, {
+      'playbackSession': 's1',
+      'durationMs': 12000,
+    });
+    final slider = tester.widget<Slider>(find.byType(Slider).first);
+    slider.onChanged!(1000);
+    await tester.pump();
+    slider.onChangeEnd!(1000);
+    await tester.pump();
+    await tester.tap(find.byTooltip('暂停'));
+    await tester.pump();
+    expect(bridge.requests('danmaku'), hasLength(1));
+    await tester.tap(find.byTooltip('下一集'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(bridge.requests('danmaku').last['playbackSession'], 's2');
+    expect(bridge.requests('danmaku'), hasLength(2));
+    await close(tester);
+  });
 
   testWidgets('Default quality and speed apply to playback and new episodes', (
     tester,

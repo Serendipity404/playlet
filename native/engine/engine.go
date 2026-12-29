@@ -236,6 +236,49 @@ func (e *Engine) Catalog(ctx context.Context, id, query, category string, page i
 	return out, nil
 }
 
+func (e *Engine) rankingData(ctx context.Context, id string, request srcapi.RankingRequest) (srcapi.RankingResult, error) {
+	var rankings srcapi.RankingResult
+	source, ok := e.Source(id)
+	if !ok || !source.Rankings {
+		return rankings, errors.New("本站源没有可用榜单")
+	}
+	raw, err := e.call(ctx, id, srcapi.ActionRankings, request)
+	if err != nil {
+		return rankings, err
+	}
+	if err := json.Unmarshal(raw, &rankings); err != nil {
+		return rankings, errors.New("站源返回的榜单格式无效")
+	}
+	return rankings, nil
+}
+
+func (e *Engine) RankingBoards(ctx context.Context, id string) ([]srcapi.Category, error) {
+	rankings, err := e.rankingData(ctx, id, srcapi.RankingRequest{})
+	return rankings.Boards, err
+}
+
+func (e *Engine) Rankings(ctx context.Context, id, board string, page int) (map[string]any, error) {
+	if strings.TrimSpace(board) == "" {
+		return nil, errors.New("缺少榜单标识")
+	}
+	page = max(1, page)
+	rankings, err := e.rankingData(ctx, id, srcapi.RankingRequest{Board: board, Page: page})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]map[string]any, 0, len(rankings.Items))
+	for _, item := range rankings.Items {
+		if item.Rank <= 0 || strings.TrimSpace(item.Drama.DramaID) == "" || strings.TrimSpace(item.Drama.Title) == "" {
+			continue
+		}
+		items = append(items, map[string]any{"rank": item.Rank, "drama": normalizeDrama(id, item.Drama), "metric": item.Metric})
+	}
+	return map[string]any{
+		"items": items, "page": page, "totalPages": rankings.TotalPages,
+		"hasMore": rankings.HasMore || rankings.TotalPages > page, "warning": rankings.Warning,
+	}, nil
+}
+
 func (e *Engine) Categories(ctx context.Context, id string) (map[string]any, error) {
 	if b, ok := e.builtinByID(id); ok {
 		cats, err := b.Categories(ctx)

@@ -403,6 +403,9 @@ func (a *application) repositoryList(user store.User) []any {
 func (a *application) manage(action string, p Params, user store.User) string {
 	ctx := context.Background()
 	src := text(p, "source")
+	if action == "sourceSessionSave" || action == "sourceSessionClear" || action == "sourceSessionStatus" {
+		return a.sourceSession(action, p, user)
+	}
 	if action == "modules" {
 		return result(Params{"items": a.modulesList(user)}, nil)
 	}

@@ -1,5 +1,5 @@
 import { onScopeDispose, ref, shallowRef } from 'vue'
-import { call, cancelRead } from './core'
+import { call, cancelRead, CoreError } from './core'
 
 export function message(error: unknown) {
   return error instanceof Error ? error.message : String(error)
@@ -12,6 +12,7 @@ export function useRequest<T>() {
   const data = shallowRef<T>()
   const loading = ref(false)
   const error = ref('')
+  const code = ref('')
   let current = 0
   let readId = ''
   function reset() {
@@ -21,18 +22,24 @@ export function useRequest<T>() {
     data.value = undefined
     loading.value = false
     error.value = ''
+    code.value = ''
   }
   onScopeDispose(reset)
   async function run(action: string, params: Record<string, unknown> = {}) {
     reset()
     const generation = current
     loading.value = true
-    if (action === 'catalog' || action === 'categories') readId = `desktop-${++sequence}`
+    if (action === 'catalog' || action === 'categories' || action === 'rankingBoards' || action === 'rankings') {
+      readId = `desktop-${++sequence}`
+    }
     try {
       const result = await call<T>(action, readId ? { ...params, readId } : params)
       if (generation === current) return data.value = result
     } catch (cause) {
-      if (generation === current) error.value = message(cause)
+      if (generation === current) {
+        error.value = message(cause)
+        code.value = cause instanceof CoreError ? cause.code ?? '' : ''
+      }
     } finally {
       if (generation === current) {
         readId = ''
@@ -40,5 +47,5 @@ export function useRequest<T>() {
       }
     }
   }
-  return { data, loading, error, run, reset }
+  return { data, loading, error, errorCode: code, run, reset }
 }

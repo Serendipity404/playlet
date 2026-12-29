@@ -18,7 +18,7 @@ import Player from './Player.vue'
 import Downloads from './Downloads.vue'
 import SettingsView from './Settings.vue'
 
-const props = defineProps<{ user: User }>()
+const props = defineProps<{ user: User; accountNotice?: string }>()
 const emit = defineEmits<{ logout: []; account: [user: User] }>()
 defineSlots<{ settings?(props: { user: User; refresh: () => void }): unknown }>()
 const navigation = [
@@ -126,6 +126,7 @@ function closePlayer() {
       </header>
       <main ref="scroll">
         <div class="content">
+          <div v-if="accountNotice" class="pl-warning" role="status">{{ accountNotice }}</div>
           <div v-if="error" class="pl-warning" role="alert">{{ error }} <button class="pl-link" :disabled="busy" @click="load">重新读取片库</button></div>
           <LoadState v-if="!ready" loading />
           <template v-else-if="page === 'settings'">
@@ -140,7 +141,7 @@ function closePlayer() {
           <template v-else>
             <LoadState :loading="sources.loading.value" :error="sources.error.value" @retry="updateSources" />
             <Sources v-if="page === 'sources'" :admin="user.admin" :items="allSources" :selected="selected" @refresh="updateSources" @select="switchSource" />
-            <Discover v-else-if="source" :source="source" :query="query" :history="history" :has-shorts="available.some(item => item.id === 'playlet')"
+            <Discover v-else-if="source" :source="source" :query="query" :history="history" :scroll-root="scroll" :has-shorts="available.some(item => item.id === 'playlet')"
               @open="drama = $event" @clear="navigate('discover')" @history="navigate('history')" />
             <LoadState v-else-if="!sources.loading.value && !sources.error.value" empty="暂无可用站源，请联系管理员或检查站源管理。" />
           </template>

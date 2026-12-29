@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { call } from '../src/services/core'
 import { canDownload, downloadEntries, localPlayback, type DownloadJob, type Entry } from '../src/services/media'
-import { activeQuality, episodeAt, feedStepForKey, feedStepForWheel, loadPlan, playbackUrl, playerPreferences, usesHls, visibleComments } from '../src/services/playback'
+import { activeQuality, assignCommentRows, danmakuLoader, episodeAt, feedStepForKey, feedStepForWheel, lifetime, loadPlan, playbackUrl, playerPreferences, usesHls, visibleComments } from '../src/services/playback'
 
 vi.mock('../src/services/core', () => ({ call: vi.fn() }))
 const drama = { id: 'a:d', source: 'a', sourceId: 'd', title: '天光之间', episodes: 9 }
@@ -72,7 +72,30 @@ it('reads playback defaults and rejects invalid stored values', () => {
 it('respects zero opacity and selects only live danmaku by media time after seeks', () => {
   expect(playerPreferences([{ kind: 'preference', key: 'danmakuOpacity', updated: 1, value: { value: 0 } }]).danmakuOpacity).toBe(0)
   const items = [{ id: 'one', timeMs: 1200, text: '云' }]
-  expect(visibleComments(items, 7200)).toEqual([])
+  expect(visibleComments(items, 1200 + lifetime)).toEqual([])
   expect(visibleComments(items, 1200)).toEqual(items)
   expect(visibleComments(items, 1199)).toEqual([])
+})
+
+it('keeps each scheduled comment on its row across frames and seeks', () => {
+  const items = [0, 100, 200, lifetime].map(timeMs => ({ timeMs, text: String(timeMs) }))
+  const positioned = assignCommentRows(items, 2)
+  expect(positioned.map(item => [item.timeMs, item.row])).toEqual([[0, 0], [100, 1], [lifetime, 0]])
+  expect(visibleComments(positioned, lifetime).map(item => item.row)).toEqual([1, 0])
+  expect(visibleComments(positioned, 100)).toEqual(positioned.slice(0, 2))
+})
+
+it('fetches and sorts danmaku once per playback session until explicit retry', async () => {
+  vi.mocked(call).mockClear().mockResolvedValue({ items: [
+    { timeMs: 200, text: 'next' }, { id: 'a', timeMs: 100, text: 'first' },
+    { id: 'a', timeMs: 120, text: 'duplicate' }, { timeMs: -1, text: 'invalid' },
+  ] })
+  const load = danmakuLoader()
+  const first = load('first', 600)
+  expect(load('first', 600)).toBe(first)
+  expect((await first).map(item => item.text)).toEqual(['first', 'next'])
+  await load('first', 600, true)
+  await load('second', 600)
+  expect(call).toHaveBeenCalledTimes(3)
+  expect(call).toHaveBeenLastCalledWith('danmaku', { playbackSession: 'second', durationMs: 600 })
 })

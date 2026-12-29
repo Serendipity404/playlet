@@ -3,34 +3,46 @@ import { computed, ref, watch } from 'vue'
 import { ArrowRight, ChevronRight, Play, RefreshCw } from 'lucide-vue-next'
 import { catalogParams, type Drama, type Progress, type Source } from '../services/media'
 import { useRequest } from '../services/request'
+import { useDiscovery, type Catalog } from '../services/discovery'
+import { needsVerification } from '../services/sourceSession'
 import TitleGrid from '../components/TitleGrid.vue'
-import Pagination from '../components/Pagination.vue'
 import LoadState from '../components/LoadState.vue'
+import SourceVerification from '../components/SourceVerification.vue'
 
-interface Catalog { items: Drama[]; warning?: string; hasMore?: boolean }
-const props = defineProps<{ source: Source; query: string; hasShorts: boolean; history: Map<string, Progress> }>()
+const props = defineProps<{
+  source: Source; query: string; hasShorts: boolean; history: Map<string, Progress>; scrollRoot?: HTMLElement
+}>()
 defineEmits<{ open: [drama: Drama]; clear: []; history: [] }>()
 const category = ref('')
-const page = ref(1)
+const verifySource = ref('')
 const top = ref<HTMLElement>()
+const bottom = ref<HTMLElement>()
 const shorts = useRequest<Catalog>()
 const categories = useRequest<{ items: { id: string; name: string }[] }>()
-const catalog = useRequest<Catalog>()
+const catalog = useDiscovery()
 const recent = computed(() => Array.from(props.history.values()).slice(0, 4))
 const film = computed(() => shorts.data.value?.items?.[0])
-const home = computed(() => !props.query && !category.value && page.value === 1)
-const unsupported = computed(() => props.query && !props.source.search)
+const home = computed(() => !props.query && !category.value)
+const unsupported = computed(() => !!props.query && !props.source.search)
 function loadShorts() { return shorts.run('catalog', catalogParams('playlet', 1, '', '')) }
 function loadCategories() { return categories.run('categories', { source: props.source.id }) }
-function browse(nextPage = 1) {
-  page.value = nextPage
-  if (!unsupported.value) void catalog.run('catalog', catalogParams(props.source.id, page.value, category.value, props.query))
-  else catalog.reset()
+function browse(mode: 'replace' | 'append' | 'refresh' = 'replace') {
+  if (unsupported.value) catalog.reset()
+  else void catalog.load({ source: props.source.id, category: category.value, query: props.query }, mode)
 }
-function changePage(nextPage: number) {
-  browse(nextPage)
+function chooseCategory(id: string) {
+  category.value = id
+  browse()
   top.value?.scrollIntoView({ block: 'start' })
 }
+watch([() => props.scrollRoot, bottom], ([root, target], _, onCleanup) => {
+  if (!root || !target) return
+  const observer = new IntersectionObserver(entries => {
+    if (bottom.value === target && entries.some(entry => entry.isIntersecting)) browse('append')
+  }, { root, rootMargin: '0px 0px 200px 0px' })
+  observer.observe(target)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
 watch(() => props.hasShorts, allowed => {
   if (allowed) void loadShorts()
   else shorts.reset()
@@ -68,23 +80,25 @@ watch([() => props.source.id, () => props.query], () => {
     <div class="pl-heading">
       <h2>{{ query ? `“${query}” 的搜索结果` : `${source.name}${source.id === 'playlet' ? '' : ' · 推荐'}` }}</h2>
       <button v-if="query" class="pl-link" @click="$emit('clear')">返回发现</button>
-      <button v-else class="pl-icon" title="刷新推荐" aria-label="刷新推荐" :disabled="catalog.loading.value" @click="browse(page)"><RefreshCw /></button>
+      <button v-else class="pl-icon" title="刷新推荐" aria-label="刷新推荐" :disabled="catalog.loading.value" @click="browse('refresh')"><RefreshCw /></button>
     </div>
     <template v-if="!query">
       <div v-if="categories.error.value" class="pl-warning">{{ categories.error.value }} <button class="pl-link" @click="loadCategories">重试分类</button></div>
       <div v-if="categories.data.value?.items?.length" class="pl-tabs" aria-label="筛选分类">
-        <button :aria-pressed="!category" @click="category = ''; browse()">全部</button>
-        <button v-for="item in categories.data.value.items.filter(item => item.id)" :key="item.id" :aria-pressed="category === item.id" @click="category = item.id; browse()">{{ item.name }}</button>
+        <button :aria-pressed="!category" @click="chooseCategory('')">全部</button>
+        <button v-for="item in categories.data.value.items.filter(item => item.id)" :key="item.id" :aria-pressed="category === item.id" @click="chooseCategory(item.id)">{{ item.name }}</button>
       </div>
     </template>
-    <p v-if="catalog.data.value?.warning" class="pl-warning">{{ catalog.data.value.warning }}</p>
-    <LoadState :loading="catalog.loading.value" :error="catalog.error.value" @retry="browse(page)">
-      <LoadState :empty="unsupported ? '本站源不支持搜索，请切换站源。' : !catalog.data.value?.items?.length ? '暂无结果，试试其他关键词或站源。' : ''">
-        <TitleGrid :items="(catalog.data.value?.items ?? []).map(drama => ({ drama }))" @open="$emit('open', $event)" />
-      </LoadState>
-      <Pagination :page="page" :more="catalog.data.value?.hasMore" @change="changePage" />
-    </LoadState>
+    <p v-if="catalog.warning.value" class="pl-warning">{{ catalog.warning.value }}</p>
+    <TitleGrid v-if="catalog.rows.value.length" :items="catalog.rows.value.map(drama => ({ drama }))" @open="$emit('open', $event)" />
+    <LoadState v-if="catalog.loading.value || catalog.error.value"
+      :loading="catalog.loading.value" :error="catalog.error.value"
+      :verify-source="catalog.errorCode.value === 'challenge_required' && needsVerification(source.id) ? source.id : ''"
+      @retry="catalog.retry" @verify="verifySource = source.id" />
+    <div v-else-if="catalog.more.value" ref="bottom" class="page-end" aria-hidden="true" />
+    <LoadState v-else-if="!catalog.rows.value.length && !catalog.warning.value" :empty="unsupported ? '本站源不支持搜索，请切换站源。' : '暂无结果，试试其他关键词或站源。'" />
   </section>
+  <SourceVerification v-if="verifySource" :source="verifySource" @close="verifySource = ''" @verified="verifySource = ''; catalog.retry()" />
 </template>
 
 <style scoped>
@@ -97,6 +111,7 @@ watch([() => props.source.id, () => props.query], () => {
 .feature-meta { margin:10px 0 18px; color:#f7e9da }
 .feature button { width:fit-content; }
 section { scroll-margin-top:10px }
+.page-end { height:1px }
 section + section,.feature + section { margin-top:28px }
 .recent { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(202px,100%),1fr)); gap:8px }
 .recent button { display:flex; align-items:center; background:var(--panel); min-height:58px; padding:10px 12px; border-radius:8px; gap:12px; text-align:left; color:var(--hot); border:1px solid var(--line) }

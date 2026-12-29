@@ -18,43 +18,106 @@ class MainApp extends StatefulWidget {
 }
 
 class _MainAppState extends State<MainApp> {
-  late Future<Json> startup = widget.bridge.init();
+  late Future<Json> startup = start();
+  Json? initialized, pendingUser;
   Library? library;
+  bool loggingOut = false;
+  final messenger = GlobalKey<ScaffoldMessengerState>();
+
+  Future<Json> start() async {
+    final bridge = widget.bridge;
+    final info = await bridge.init();
+    initialized = info;
+    if (info['hasUsers'] != true) return info;
+    if (pendingUser == null) {
+      final restored = await bridge.restoreSession();
+      if (restored == null) return info;
+      bridge.session = restored['session'];
+      pendingUser = restored['user'];
+    }
+    return loadLibrary(info);
+  }
+
+  Future<Json> loadLibrary(Json info) async {
+    final bridge = widget.bridge;
+    final next = Library(bridge, pendingUser!);
+    try {
+      await next.load();
+    } catch (error) {
+      next.dispose();
+      if (error is! CoreError || error.code != 'session_invalid') rethrow;
+      bridge.session = '';
+      pendingUser = null;
+      return info;
+    }
+    if (!mounted) {
+      next.dispose();
+      return info;
+    }
+    setState(() {
+      pendingUser = null;
+      library = next;
+    });
+    return info;
+  }
+
+  void showNotice(String text) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        messenger.currentState?.showSnackBar(SnackBar(content: Text(text)));
+      });
 
   Future<void> authenticate(bool register, String name, String password) async {
     final bridge = widget.bridge;
     final data = await bridge.call(register ? 'register' : 'login', {
       'name': name,
       'password': password,
+      'remember': true,
     });
     bridge.session = data['session'];
-    final next = Library(bridge, data['user']);
-    try {
-      await next.load();
-    } catch (_) {
-      next.dispose();
+    pendingUser = data['user'];
+    final info = {...?initialized, 'hasUsers': true};
+    initialized = info;
+    final credential = data['credential'];
+    if (credential is String) {
       try {
-        await bridge.call('logout');
-      } finally {
-        bridge.session = '';
+        await bridge.saveRecoveryCredential(credential);
+      } catch (_) {
+        showNotice('本次已登录。系统凭证库不可用，重新打开应用时需要登录。');
       }
-      rethrow;
     }
-    if (!mounted) {
-      next.dispose();
-      return;
+    if (mounted) {
+      final loading = loadLibrary(info);
+      setState(() {
+        startup = loading;
+      });
     }
-    setState(() => library = next);
   }
 
   Future<void> logout() async {
-    await widget.bridge.call('logout');
-    widget.bridge.session = '';
+    if (loggingOut) return;
+    loggingOut = true;
+    final bridge = widget.bridge;
+    try {
+      final result = await bridge.call('logout', {'remember': true});
+      if (result is Json && result['credentialRevoked'] == true) {
+        try {
+          await bridge.clearRecoveryCredential();
+        } catch (_) {
+          showNotice('已退出登录。系统凭证库暂时不可用。');
+        }
+      }
+    } on CoreError catch (error) {
+      if (error.code != 'session_invalid') rethrow;
+    } finally {
+      loggingOut = false;
+    }
+    bridge.session = '';
+    pendingUser = null;
     if (!mounted) return;
     final old = library;
     setState(() {
       library = null;
-      startup = Future.value({'hasUsers': true});
+      startup = Future.value({...?initialized, 'hasUsers': true});
     });
     old?.dispose();
   }
@@ -73,12 +136,14 @@ class _MainAppState extends State<MainApp> {
       return MaterialApp(
         title: 'Playlet',
         debugShowCheckedModeBanner: false,
+        scaffoldMessengerKey: messenger,
         theme: cinema(active?.light ?? false),
         home: active == null
             ? FutureBuilder<Json>(
                 future: startup,
                 builder: (context, snapshot) {
-                  if (snapshot.hasData) {
+                  if (snapshot.connectionState == ConnectionState.done &&
+                      snapshot.hasData) {
                     return _Account(
                       first: snapshot.data!['hasUsers'] != true,
                       authenticate: authenticate,
@@ -91,12 +156,31 @@ class _MainAppState extends State<MainApp> {
                     body: SafeArea(
                       child: Center(
                         child: SingleChildScrollView(
-                          child: snapshot.hasError
-                              ? Notice(
-                                  snapshot.error!,
-                                  retry: () => setState(
-                                    () => startup = widget.bridge.init(),
-                                  ),
+                          child:
+                              snapshot.connectionState ==
+                                      ConnectionState.done &&
+                                  snapshot.hasError
+                              ? Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Notice(
+                                      snapshot.error!,
+                                      retry: () {
+                                        final loading = start();
+                                        setState(() {
+                                          startup = loading;
+                                        });
+                                      },
+                                    ),
+                                    if (initialized != null &&
+                                        pendingUser == null)
+                                      TextButton(
+                                        onPressed: () => setState(() {
+                                          startup = Future.value(initialized!);
+                                        }),
+                                        child: const Text('使用密码登录'),
+                                      ),
+                                  ],
                                 )
                               : const CircularProgressIndicator(),
                         ),

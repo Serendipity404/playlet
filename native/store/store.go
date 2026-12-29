@@ -15,7 +15,7 @@ import (
 type Store struct {
 	db       *sql.DB
 	mu       sync.Mutex // Serialize session checks with revocation and bound concurrent Argon2 memory.
-	sessions map[string]int64
+	sessions map[string]loginSession
 	adult    map[string]bool
 	allowed  func(User, string) bool
 }
@@ -47,7 +47,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db, sessions: make(map[string]int64), adult: make(map[string]bool)}, nil
+	return &Store{db: db, sessions: make(map[string]loginSession), adult: make(map[string]bool)}, nil
 }
 
 func (s *Store) DB() *sql.DB { return s.db }
@@ -87,7 +87,18 @@ func migrate(db *sql.DB) error {
 		if err != nil {
 			return err
 		}
+		fallthrough
 	case 1:
+		_, err := tx.Exec(`CREATE TABLE login_recovery (
+			id INTEGER PRIMARY KEY CHECK (id=1),
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			digest BLOB NOT NULL CHECK (length(digest)=32)
+		);
+		PRAGMA user_version=2;`)
+		if err != nil {
+			return err
+		}
+	case 2:
 	default:
 		return errors.New("不支持的数据库版本")
 	}

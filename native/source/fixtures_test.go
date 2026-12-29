@@ -24,6 +24,7 @@ type sourceFixture struct {
 		Name, Action string
 		Params       json.RawMessage
 		ExpectError  bool
+		ExpectCode   string
 		Assert       string
 	}
 }
@@ -126,8 +127,8 @@ func TestSourceFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(modules) != 19 {
-		t.Fatalf("found %d source modules, expected 19", len(modules))
+	if len(modules) != 21 {
+		t.Fatalf("found %d source modules, expected 21", len(modules))
 	}
 	for _, path := range modules {
 		dir := filepath.Dir(path)
@@ -173,6 +174,12 @@ func TestSourceFixtures(t *testing.T) {
 					if tc.ExpectError {
 						if _, ok := errors.AsType[*SourceError](err); !ok {
 							t.Fatalf("%s: expected module error, got %v", tc.Action, err)
+						}
+						if tc.ExpectCode != "" {
+							var sourceErr *SourceError
+							if !errors.As(err, &sourceErr) || sourceErr.Code != tc.ExpectCode {
+								t.Fatalf("%s: expected code %s, got %v", tc.Action, tc.ExpectCode, err)
+							}
 						}
 						return
 					}

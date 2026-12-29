@@ -128,6 +128,7 @@ function pageOf(req, fallbackTotal) {
 `
 
 const sdkEpilogue = `
+var __playlet_rankings = __playlet_loaded && typeof __playlet_definition.rankings === 'function';
 function __playlet_invoke(action, paramsJson) {
   try {
     if (!__playlet_definition) throw new SourceError('invalid_module', '站源未定义');

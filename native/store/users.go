@@ -2,6 +2,7 @@ package store
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
@@ -38,8 +39,32 @@ func (u User) Can(source string) bool {
 
 const userFields = `SELECT id,name,admin,download,sources,disabled FROM users`
 
-var errSession = errors.New("请重新登录")
+// ErrSession identifies missing, revoked, or invalid login credentials.
+var ErrSession = errors.New("请重新登录")
 var errInput = errors.New("参数无效")
+
+type loginSession struct {
+	userID         int64
+	recoveryDigest []byte
+}
+
+func loginToken() string {
+	var token [32]byte
+	rand.Read(token[:])
+	return base64.RawURLEncoding.EncodeToString(token[:])
+}
+
+func recoveryDigest(token string) []byte {
+	if len(token) != base64.RawURLEncoding.EncodedLen(32) {
+		return nil
+	}
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(token)
+	if err != nil {
+		return nil
+	}
+	digest := sha256.Sum256(decoded)
+	return digest[:]
+}
 
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var u User
@@ -54,13 +79,13 @@ func scanUser(row interface{ Scan(...any) error }) (User, error) {
 }
 
 func (s *Store) activeUser(db interface{ QueryRow(string, ...any) *sql.Row }, session string) (User, error) {
-	id, ok := s.sessions[session]
+	login, ok := s.sessions[session]
 	if !ok {
-		return User{}, errSession
+		return User{}, ErrSession
 	}
-	u, err := scanUser(db.QueryRow(userFields+` WHERE id=?`, id))
+	u, err := scanUser(db.QueryRow(userFields+` WHERE id=?`, login.userID))
 	if errors.Is(err, sql.ErrNoRows) || u.Disabled {
-		return User{}, errSession
+		return User{}, ErrSession
 	}
 	u.Adult = u.Admin && s.adult[session]
 	return u, err
@@ -94,19 +119,9 @@ func (s *Store) Handle(action string, p map[string]any) (any, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	if action == "register" || action == "login" {
-		u, err := authenticate(tx, p, action == "register")
-		if err != nil {
-			return nil, err
-		}
-		var token [32]byte
-		rand.Read(token[:])
-		session := base64.RawURLEncoding.EncodeToString(token[:])
-		if err := tx.Commit(); err != nil {
-			return nil, err
-		}
-		s.sessions[session] = u.ID
-		return map[string]any{"session": session, "user": u}, nil
+	switch action {
+	case "register", "login", "restoreSession":
+		return s.signIn(tx, action, p)
 	}
 	session, _ := p["session"].(string)
 	u, err := s.activeUser(tx, session)
@@ -117,8 +132,7 @@ func (s *Store) Handle(action string, p map[string]any) (any, error) {
 	case "me":
 		return u, nil
 	case "logout":
-		delete(s.sessions, session)
-		delete(s.adult, session)
+		return s.logout(tx, session, p["remember"] == true)
 	case "users", "updateUser":
 		if !u.Admin {
 			return nil, errors.New("需要管理员权限")
@@ -130,12 +144,18 @@ func (s *Store) Handle(action string, p map[string]any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		disabled := p["disabled"] == true
+		if disabled {
+			if _, err := tx.Exec(`DELETE FROM login_recovery WHERE user_id=?`, id); err != nil {
+				return nil, err
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
-		if p["disabled"] == true {
-			for token, uid := range s.sessions {
-				if uid == id {
+		if disabled {
+			for token, login := range s.sessions {
+				if login.userID == id {
 					delete(s.sessions, token)
 					delete(s.adult, token)
 				}
@@ -159,6 +179,70 @@ func (s *Store) Handle(action string, p map[string]any) (any, error) {
 		return nil, err
 	}
 	return true, nil
+}
+
+func (s *Store) logout(tx *sql.Tx, session string, reportRecovery bool) (any, error) {
+	digest := s.sessions[session].recoveryDigest
+	res, err := tx.Exec(`DELETE FROM login_recovery WHERE id=1 AND digest=?`, digest)
+	if err != nil {
+		return nil, err
+	}
+	revoked, err := res.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	delete(s.sessions, session)
+	delete(s.adult, session)
+	if reportRecovery {
+		return map[string]any{"credentialRevoked": revoked > 0}, nil
+	}
+	return true, nil
+}
+
+func (s *Store) signIn(tx *sql.Tx, action string, p map[string]any) (any, error) {
+	var user User
+	var digest []byte
+	var credential string
+	var err error
+	if action == "restoreSession" {
+		token, _ := p["credential"].(string)
+		digest = recoveryDigest(token)
+		if digest == nil {
+			return nil, ErrSession
+		}
+		user, err = scanUser(tx.QueryRow(userFields+` WHERE disabled=0 AND id=(
+			SELECT user_id FROM login_recovery WHERE id=1 AND digest=?)`, digest))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrSession
+		}
+	} else {
+		user, err = authenticate(tx, p, action == "register")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if p["remember"] == true && action != "restoreSession" {
+		credential = loginToken()
+		digest = recoveryDigest(credential)
+		_, err := tx.Exec(`INSERT INTO login_recovery(id,user_id,digest) VALUES(1,?,?)
+			ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id,digest=excluded.digest`, user.ID, digest)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	session := loginToken()
+	s.sessions[session] = loginSession{userID: user.ID, recoveryDigest: digest}
+	result := map[string]any{"session": session, "user": user}
+	if credential != "" {
+		result["credential"] = credential
+	}
+	return result, nil
 }
 
 func passwordHash(password string, salt []byte) []byte {

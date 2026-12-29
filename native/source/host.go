@@ -97,7 +97,27 @@ func (rt *Runtime) httpRequest(call goja.FunctionCall) goja.Value {
 			req.Header.Set(k, stringValue(v))
 		}
 	}
-	resp, err := rt.client.Do(req)
+	// A WebView verification session is attached only to hosts declared in the
+	// module manifest (not dynamically discovered hosts) and overrides any
+	// module-supplied Cookie/User-Agent so Cloudflare sees a matching pair.
+	if HostAllowed(u.Hostname(), rt.manifest.Hosts) && rt.sessionFunc != nil {
+		if session := rt.sessionFunc(); session.Valid(time.Now()) {
+			req.Header.Set("Cookie", session.Cookie)
+			if session.UserAgent != "" {
+				req.Header.Set("User-Agent", session.UserAgent)
+			}
+		}
+	}
+	client := rt.client
+	if !followRedirects(raw["redirect"]) {
+		client = &http.Client{
+			Transport:     rt.client.Transport,
+			Jar:           rt.client.Jar,
+			Timeout:       rt.client.Timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return rt.vm.ToValue(map[string]any{"code": "network_error", "error": cleanHTTPError(err)})
 	}
@@ -129,6 +149,17 @@ func (rt *Runtime) httpRequest(call goja.FunctionCall) goja.Value {
 		"status": resp.StatusCode, "headers": responseHeaders, "body": responseBody,
 		"url": resp.Request.URL.String(),
 	})
+}
+
+func followRedirects(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case string:
+		s := strings.ToLower(strings.TrimSpace(x))
+		return !(s == "manual" || s == "none" || s == "false" || s == "0")
+	}
+	return true
 }
 
 func cleanHTTPError(err error) string {

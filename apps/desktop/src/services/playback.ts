@@ -53,8 +53,51 @@ export function feedStepForWheel(deltaY: number): -1 | 0 | 1 {
 }
 
 export interface Comment { id?: string; text: string; timeMs: number }
-export interface DanmakuPage { items: Comment[] }
-export const lifetime = 6000
-export function visibleComments(items: Comment[], position: number) {
-  return items.filter(item => item.timeMs <= position && item.timeMs > position - lifetime).slice(-6)
+interface DanmakuPage { items: Comment[] }
+export const lifetime = 5500
+
+export function danmakuLoader() {
+  let current = ''
+  let request: Promise<Comment[]> | undefined
+  return (session: string, duration: number, retry = false) => {
+    if (session !== current || retry) {
+      current = session
+      request = undefined
+    }
+    return request ??= call<DanmakuPage>('danmaku', { playbackSession: session, durationMs: duration }).then(page => {
+      const seen = new Set<string>()
+      return (page.items ?? []).filter(item => {
+        if (!Number.isFinite(item.timeMs) || item.timeMs < 0 || !item.text?.trim()) return false
+        const id = item.id ?? `${item.timeMs}:${item.text}`
+        if (seen.has(id)) return false
+        seen.add(id)
+        return true
+      }).sort((a, b) => a.timeMs - b.timeMs)
+    })
+  }
+}
+
+export function assignCommentRows(items: Comment[], rows: number) {
+  const endTimes = Array<number>(rows).fill(0)
+  const scheduled: Array<Comment & { row: number }> = []
+  for (const item of items) {
+    const row = endTimes.findIndex(end => end <= item.timeMs)
+    if (row === -1) continue
+    scheduled.push({ ...item, row })
+    endTimes[row] = item.timeMs + lifetime
+  }
+  return scheduled
+}
+
+export function visibleComments<T extends Comment>(items: T[], position: number): T[] {
+  function after(time: number) {
+    let low = 0, high = items.length
+    while (low < high) {
+      const middle = (low + high) >>> 1
+      if (items[middle].timeMs <= time) low = middle + 1
+      else high = middle
+    }
+    return low
+  }
+  return items.slice(after(position - lifetime), after(position))
 }

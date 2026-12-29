@@ -30,6 +30,36 @@ func validDrama(u store.User, src string, d Params) error {
 	return nil
 }
 
+func (a *application) rankingRequest(ctx context.Context, user store.User, p Params) (Params, error) {
+	selected := text(p, "source")
+	if selected != "" && !a.canUseSource(user, selected) {
+		return nil, denied
+	}
+	if text(p, "action") == "rankings" {
+		if selected == "" {
+			return nil, errors.New("缺少榜单站源")
+		}
+		return a.eng.Rankings(ctx, selected, text(p, "board"), int(numberValue(p["page"])))
+	}
+
+	items := []Params{}
+	for _, source := range a.eng.Sources().SourceList() {
+		if !source.Rankings || (selected != "" && selected != source.ID) || !a.canUseSource(user, source.ID) {
+			continue
+		}
+		boards, err := a.eng.RankingBoards(ctx, source.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, board := range boards {
+			if board.ID != "" && board.Name != "" {
+				items = append(items, Params{"source": source.ID, "id": board.ID, "name": board.Name})
+			}
+		}
+	}
+	return Params{"items": items}, nil
+}
+
 func (a *application) mediaRequest(u store.User, p Params) string {
 	action, owner := text(p, "action"), text(p, "session")
 	ctx := context.Background()
@@ -70,8 +100,8 @@ func (a *application) mediaRequest(u store.User, p Params) string {
 		return result(data, nil)
 	case "suggestions":
 		return result(Params{"items": []any{}}, nil)
-	case "rankings", "rankingBoards":
-		return result(Params{"items": []any{}}, nil)
+	case "rankingBoards", "rankings":
+		return result(a.rankingRequest(ctx, u, p))
 	case "cover":
 		d := object(p["drama"])
 		src := dramaSource(d)

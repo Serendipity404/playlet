@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlet/core/core.dart';
 import 'package:playlet/main.dart';
@@ -23,7 +24,7 @@ const film = <String, dynamic>{
 
 class FakeCore extends Core {
   bool first = false, admin = true;
-  bool familyMode = false;
+  bool familyMode = false, refuseRecovery = false, failLibraryOnce = false;
   @override
   bool get family => familyMode;
   final custom = <Json>[];
@@ -62,6 +63,8 @@ class FakeCore extends Core {
     'routes': <String, String>{},
   };
   final slow = Completer<Json>();
+  final catalogPages = <int, Json>{};
+  int? failCatalogPage;
   Json last(String action) => calls.lastWhere((c) => c['action'] == action);
   bool get adultAllowed => !familyMode && adultUnlocked;
   Json adultState() => {
@@ -102,6 +105,13 @@ class FakeCore extends Core {
         return {
           'session': 'active',
           'user': {'admin': admin, 'name': params['name']},
+          'credential': 'stored-login',
+        };
+      case 'restoreSession':
+        if (refuseRecovery) throw CoreError('请重新登录', 'session_invalid');
+        return {
+          'session': 'restored',
+          'user': {'admin': admin, 'name': '用户'},
         };
       case 'syncStatus':
       case 'syncCancel':
@@ -111,6 +121,10 @@ class FakeCore extends Core {
       case 'syncConfirm':
         return {'state': 'done'};
       case 'library':
+        if (failLibraryOnce) {
+          failLibraryOnce = false;
+          throw CoreError('片库暂时无法读取', null);
+        }
         return {
           'items': [...records],
         };
@@ -153,6 +167,12 @@ class FakeCore extends Core {
           };
         }
         if (params['query'] == '慢') return slow.future;
+        if (failCatalogPage == params['page']) {
+          failCatalogPage = null;
+          throw CoreError('续页暂时失败', null);
+        }
+        final fixture = catalogPages[params['page']];
+        if (fixture != null) return fixture;
         if (params['page'] == 2) {
           return {
             'items': [
@@ -416,6 +436,48 @@ Future<void> enter(WidgetTester t, FakeCore core) async {
 }
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+  testWidgets('restores saved login and retries a temporary library failure', (
+    t,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({'login.personal': 'saved'});
+    final core = FakeCore()..failLibraryOnce = true;
+    await t.pumpWidget(MainApp(bridge: core));
+    await t.pumpAndSettle();
+    expect(find.text('片库暂时无法读取'), findsOneWidget);
+    expect(core.last('restoreSession')['credential'], 'saved');
+    expect(find.byType(TextField), findsNothing);
+    await tap(t, find.text('重试'));
+    expect(core.session, 'restored');
+    expect(find.text('远山'), findsOneWidget);
+    expect(
+      core.calls.where((c) => c['action'] == 'restoreSession'),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('clears a revoked login and separates the family vault', (
+    t,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({'login.personal': 'revoked'});
+    final family = FakeCore()..familyMode = true;
+    await t.pumpWidget(MainApp(key: const ValueKey('family'), bridge: family));
+    await t.pumpAndSettle();
+    expect(family.calls.where((c) => c['action'] == 'restoreSession'), isEmpty);
+    final personal = FakeCore()..refuseRecovery = true;
+    await t.pumpWidget(
+      MainApp(key: const ValueKey('personal'), bridge: personal),
+    );
+    await t.pumpAndSettle();
+    expect(personal.last('restoreSession')['credential'], 'revoked');
+    expect(
+      await const FlutterSecureStorage().read(key: 'login.personal'),
+      isNull,
+    );
+    expect(find.text('登录'), findsOneWidget);
+  });
+
   testWidgets('first registration, source and theme preferences, logout', (
     t,
   ) async {
@@ -498,7 +560,11 @@ void main() {
     expect(core.last('catalog')['query'], '山');
     core.slow.complete({'items': []});
     await t.pumpAndSettle();
-    await tap(t, find.text('加载更多'));
+    final controller = t
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await t.pumpAndSettle();
     expect(core.last('catalog')['page'], 2);
     expect(find.text('近水'), findsOneWidget);
     await tap(t, find.text('榜单'));
@@ -506,6 +572,113 @@ void main() {
     expect(core.last('rankings')['board'], 'hot');
     expect(find.text('TOP 1'), findsOneWidget);
   });
+  testWidgets('automatically appends at the bottom and retries the same page', (
+    t,
+  ) async {
+    final core = FakeCore()
+      ..failCatalogPage = 2
+      ..catalogPages[1] = {
+        'items': [
+          drama,
+          for (var i = 2; i < 32; i++)
+            {...drama, 'id': 'hongguo:$i', 'title': '剧目 $i'},
+        ],
+        'hasMore': true,
+      }
+      ..catalogPages[2] = {
+        'items': [
+          {...drama, 'id': 'hongguo:31', 'title': '重复剧目'},
+          {...drama, 'id': 'hongguo:32', 'title': '最新剧目'},
+        ],
+        'hasMore': false,
+      };
+    await enter(t, core);
+    expect(core.last('catalog')['page'], 1);
+    final controller = t
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await t.pumpAndSettle();
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await t.pumpAndSettle();
+    expect(find.text('剧目 31'), findsOneWidget);
+    expect(find.text('续页暂时失败'), findsOneWidget);
+    await tap(t, find.text('重试'));
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await t.pumpAndSettle();
+    expect(find.text('剧目 31'), findsOneWidget);
+    expect(find.text('最新剧目'), findsOneWidget);
+    expect(find.text('重复剧目'), findsNothing);
+    expect(
+      core.calls
+          .where((c) => c['action'] == 'catalog' && c['source'] == 'hongguo')
+          .map((c) => c['page']),
+      [1, 2, 2],
+    );
+  });
+
+  testWidgets(
+    'Refresh always reloads page one, replaces the list and keeps it on failure',
+    (t) async {
+      final core = FakeCore();
+      Map<String, Object?> batch(String label, {bool includeDrama = false}) => {
+        'items': [
+          if (includeDrama) drama,
+          for (var index = 0; index < 1; index++)
+            {
+              ...drama,
+              'id': 'hongguo:$label-$index',
+              'title': '$label 推荐 $index',
+            },
+        ],
+        'totalPages': 4,
+        'hasMore': false,
+      };
+      core.catalogPages[1] = batch('第 1 批', includeDrama: true);
+      await enter(t, core);
+      expect(find.text('远山'), findsOneWidget);
+      Future<void> refresh() async {
+        final indicator = t.widget<RefreshIndicator>(
+          find.byType(RefreshIndicator),
+        );
+        await indicator.onRefresh();
+        await t.pumpAndSettle();
+      }
+
+      core.catalogPages[1] = batch('第 2 批');
+      await refresh();
+      expect(core.last('catalog')['page'], 1);
+      expect(find.text('第 2 批 推荐 0'), findsOneWidget);
+      expect(find.text('远山'), findsNothing);
+      expect(find.text('第 1 批 推荐 0'), findsNothing);
+
+      core.catalogPages[1] = batch('第 3 批');
+      await refresh();
+      expect(core.last('catalog')['page'], 1);
+      expect(find.text('第 3 批 推荐 0'), findsOneWidget);
+      expect(find.text('第 2 批 推荐 0'), findsNothing);
+
+      core.failCatalogPage = 1;
+      await refresh();
+      expect(find.text('续页暂时失败'), findsOneWidget);
+      expect(find.text('第 3 批 推荐 0'), findsOneWidget);
+      core.catalogPages[1] = batch('第 4 批');
+      await t.ensureVisible(find.text('重试'));
+      await t.pumpAndSettle();
+      await tap(t, find.text('重试'));
+      expect(core.last('catalog')['page'], 1);
+      expect(find.text('第 4 批 推荐 0'), findsOneWidget);
+      expect(find.text('第 3 批 推荐 0'), findsNothing);
+      expect(find.text('续页暂时失败'), findsNothing);
+      expect(
+        core.calls
+            .where((c) => c['action'] == 'catalog' && c['source'] == 'hongguo')
+            .map((c) => c['page']),
+        [1, 1, 1, 1, 1],
+      );
+    },
+  );
+
   testWidgets(
     'detail resumes by chapter ID, favorite and follow update persist',
     (t) async {

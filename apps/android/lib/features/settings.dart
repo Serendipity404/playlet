@@ -4,10 +4,12 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../core/core.dart';
+import '../core/source_session.dart';
 import 'admin.dart';
 import 'brand.dart';
 import 'downloads.dart';
 import 'library.dart';
+import 'source_session_ui.dart';
 import 'sync.dart';
 
 class Settings extends StatefulWidget {
@@ -775,6 +777,17 @@ class _SourcesState extends State<_Sources> {
     }
   }
 
+  Future<void> verifySource(Json source) async {
+    final ok = await showSourceVerificationDialog(
+      context,
+      library.bridge,
+      '${source['id']}',
+    );
+    if (ok == true && mounted) {
+      feedbackMessage(context, '已保存 ${source['name'] ?? source['id']} 的验证会话');
+    }
+  }
+
   Future<void> exportModule(Json source) async {
     final data =
         await bridge.call('exportModule', {'source': source['id']}) as Json;
@@ -892,6 +905,12 @@ class _SourcesState extends State<_Sources> {
                     tooltip: '导出 ${s['name'] ?? id}',
                     onPressed: busy ? null : () => run(() => exportModule(s)),
                     icon: const Icon(Icons.ios_share_outlined),
+                  ),
+                if (!family && SourceSessionVerifier.needsVerification(id))
+                  IconButton(
+                    tooltip: '官网验证 ${s['name'] ?? id}',
+                    onPressed: busy ? null : () => verifySource(s),
+                    icon: const Icon(Icons.verified_user_outlined),
                   ),
                 IconButton(
                   tooltip: '移除 ${s['name'] ?? id}',

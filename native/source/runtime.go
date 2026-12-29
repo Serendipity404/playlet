@@ -39,16 +39,18 @@ type Runtime struct {
 	js       string
 	net      *netx.Manager
 	client   *http.Client
+	rankings bool
 
-	mu        sync.Mutex
-	vm        *goja.Runtime
-	allowed   []string
-	callCtx   context.Context
-	cookies   map[string]string
-	cache     map[string]cacheEntry
-	timeout   time.Duration
-	statePath string
-	closed    bool
+	mu          sync.Mutex
+	vm          *goja.Runtime
+	allowed     []string
+	callCtx     context.Context
+	cookies     map[string]string
+	cache       map[string]cacheEntry
+	timeout     time.Duration
+	statePath   string
+	closed      bool
+	sessionFunc func() WebSession
 }
 
 func NewRuntime(manifest srcapi.Manifest, script string, network *netx.Manager, timeout time.Duration) (*Runtime, error) {
@@ -79,6 +81,14 @@ func (rt *Runtime) SetStatePath(path string) {
 	defer rt.mu.Unlock()
 	rt.statePath = path
 	rt.loadState()
+}
+
+// SetWebSessionProvider supplies the locally saved browser-verification
+// session. The runtime only attaches it to manifest-host requests.
+func (rt *Runtime) SetWebSessionProvider(provider func() WebSession) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	rt.sessionFunc = provider
 }
 
 type persistedCache struct {
@@ -290,6 +300,7 @@ func (rt *Runtime) initVM() error {
 	if val == nil || val.ToBoolean() != true {
 		return errors.New("站源脚本必须调用 defineSource")
 	}
+	rt.rankings = vm.Get("__playlet_rankings").ToBoolean()
 	return nil
 }
 
@@ -310,7 +321,7 @@ func (rt *Runtime) Call(ctx context.Context, action string, params any) (json.Ra
 		return nil, errors.New("站源已停用")
 	}
 	switch action {
-	case srcapi.ActionCategories, srcapi.ActionList, srcapi.ActionSearch, srcapi.ActionDetail, srcapi.ActionResolve, srcapi.ActionDanmaku, srcapi.ActionAccount, srcapi.ActionLogin, srcapi.ActionLogout:
+	case srcapi.ActionCategories, srcapi.ActionList, srcapi.ActionRankings, srcapi.ActionSearch, srcapi.ActionDetail, srcapi.ActionResolve, srcapi.ActionDanmaku, srcapi.ActionAccount, srcapi.ActionLogin, srcapi.ActionLogout:
 	default:
 		return nil, fmt.Errorf("不支持的站源操作: %s", action)
 	}

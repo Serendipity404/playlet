@@ -3,14 +3,17 @@ import { computed, onMounted, ref } from 'vue'
 import { Bookmark, Download, Heart, Play, X } from 'lucide-vue-next'
 import Cover from '../components/Cover.vue'
 import LoadState from '../components/LoadState.vue'
+import SourceVerification from '../components/SourceVerification.vue'
 import { downloadEntries, elapsed, historyByDrama, playbackAt, type Detail, type Drama, type Entry, type Mark } from '../services/media'
 import { call } from '../services/core'
 import { message, useRequest } from '../services/request'
+import { needsVerification } from '../services/sourceSession'
 
 const props = defineProps<{ drama: Drama; entries: Entry[]; favorite: boolean; follow: boolean; busy: boolean; error: string; offline: boolean }>()
 const emit = defineEmits<{ close: []; downloads: []; play: [detail: Detail, chapterId?: string]; mark: [kind: Mark, drama: Drama, remove: boolean] }>()
 const dialog = ref<HTMLDialogElement>()
-const { data, loading, error: detailError, run } = useRequest<Detail>()
+const { data, loading, error: detailError, errorCode: detailErrorCode, run } = useRequest<Detail>()
+const verifySource = ref('')
 const item = computed(() => data.value?.drama ?? props.drama)
 const history = computed(() => historyByDrama(props.entries).get(item.value.id))
 const resume = computed(() => data.value && playbackAt(data.value, props.entries))
@@ -62,7 +65,9 @@ onMounted(() => {
         </div>
       </div>
       <p v-if="error" class="pl-warning" role="alert">{{ error }}</p>
-      <LoadState :loading="loading" :error="detailError" @retry="load">
+      <LoadState :loading="loading" :error="detailError"
+        :verify-source="detailErrorCode === 'challenge_required' && needsVerification(item.source) ? item.source : ''"
+        @retry="load" @verify="verifySource = item.source">
         <p v-if="data?.warning" class="pl-warning">{{ data.warning }}</p>
         <div class="pl-heading">
           <h3>{{ choosing ? '选择离线分集' : '选集' }}</h3>
@@ -84,6 +89,7 @@ onMounted(() => {
         </LoadState>
       </LoadState>
       <p v-if="item.description || item.desc" class="intro">{{ item.description || item.desc }}</p>
+      <SourceVerification v-if="verifySource" :source="verifySource" @close="verifySource = ''" @verified="verifySource = ''; load()" />
     </article>
   </dialog>
 </template>

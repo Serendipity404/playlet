@@ -1,7 +1,7 @@
 name: playlet
 description: "Playlet · 个人影视库与播放器"
 publish_to: 'none'
-version: 1.0.4+10
+version: 1.0.6+12
 
 environment:
   sdk: ^3.13.5
@@ -10,6 +10,7 @@ dependencies:
   ffi: ^2.2.0
   flutter:
     sdk: flutter
+  flutter_secure_storage: ^11.2.0
   path_provider: ^2.1.7
   url_launcher: ^6.3.2
   file_picker: ^13.3.3

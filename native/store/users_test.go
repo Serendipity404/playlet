@@ -49,16 +49,16 @@ func signIn(t *testing.T, s *Store, action, name string) (string, User) {
 
 func requireRevoked(t *testing.T, s *Store, token string) {
 	t.Helper()
-	if _, err := s.User(token); !errors.Is(err, errSession) {
+	if _, err := s.User(token); !errors.Is(err, ErrSession) {
 		t.Fatalf("User: %v", err)
 	}
-	if _, err := s.Handle("library", map[string]any{"session": token}); !errors.Is(err, errSession) {
+	if _, err := s.Handle("library", map[string]any{"session": token}); !errors.Is(err, ErrSession) {
 		t.Fatalf("library: %v", err)
 	}
-	if _, err := s.Snapshot(token); !errors.Is(err, errSession) {
+	if _, err := s.Snapshot(token); !errors.Is(err, ErrSession) {
 		t.Fatalf("Snapshot: %v", err)
 	}
-	if err := s.Merge(token, nil); !errors.Is(err, errSession) {
+	if err := s.Merge(token, nil); !errors.Is(err, ErrSession) {
 		t.Fatalf("Merge: %v", err)
 	}
 }
