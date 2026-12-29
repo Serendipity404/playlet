@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { call } from '../src/services/core'
 import { canDownload, downloadEntries, localPlayback, type DownloadJob, type Entry } from '../src/services/media'
-import { activeQuality, episodeAt, feedStepForKey, feedStepForWheel, loadPlan, playbackUrl, playerPreferences, visibleComments } from '../src/services/playback'
+import { activeQuality, episodeAt, feedStepForKey, feedStepForWheel, loadPlan, playbackUrl, playerPreferences, usesHls, visibleComments } from '../src/services/playback'
 
 vi.mock('../src/services/core', () => ({ call: vi.fn() }))
 const drama = { id: 'a:d', source: 'a', sourceId: 'd', title: '天光之间', episodes: 9 }
@@ -30,6 +30,13 @@ it('uses the decrypted loopback route for CENC streams and falls back to url', (
     .toBe('http://127.0.0.1:1/a.mp4?decrypt=1')
   expect(playbackUrl({ url: 'http://127.0.0.1:1/a.mp4' })).toBe('http://127.0.0.1:1/a.mp4')
   expect(playbackUrl({ url: 'http://127.0.0.1:1/a.mp4', decryptedUrl: '' })).toBe('http://127.0.0.1:1/a.mp4')
+})
+
+it('selects HLS after fallback even when the loopback URL stays the same', () => {
+  const loopback = new URL('http://127.0.0.1:8000/media/token/video')
+  expect(usesHls({ format: 'mp4' }, loopback)).toBe(false)
+  expect(usesHls({ format: 'hls' }, loopback)).toBe(true)
+  expect(usesHls({}, new URL('http://127.0.0.1:8000/old.M3U8?example=1'))).toBe(true)
 })
 
 it('requires both download permission and the specific source capability', () => {

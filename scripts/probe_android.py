@@ -2,18 +2,19 @@
 """Build a separate Flutter media probe and run it on one authorized USB phone."""
 
 import os
-from pathlib import Path
 import re
 import secrets
 import shutil
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import cast
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'apps/android'
 WORK = ROOT / '.build/android-probe'
-MEDIA = ROOT / 'native/sources/media'
+MEDIA = ROOT / 'native/builtin/media'
 ADB = '/mnt/d/Software/platform-tools/adb.exe'
 DEVICE_PORT = 'tcp:38473'
 ACTIVITY = 'app.playlet.playlet.MainActivity'
@@ -49,8 +50,16 @@ def build(package):
     return work / 'build/app/outputs/flutter-apk/app-debug.apk'
 
 
+class ProbeServer(ThreadingHTTPServer):
+    def __init__(self):
+        super().__init__(('127.0.0.1', 0), Handler)
+        self.served: set[str] = set()
+        self.done = threading.Event()
+        self.passed = False
+
+
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
+    def log_message(self, format, *args):
         pass
 
     def do_GET(self):
@@ -80,7 +89,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(end - start + 1))
         self.end_headers()
         self.wfile.write(data[start:end + 1])
-        self.server.served.add(file.name)
+        cast(ProbeServer, self.server).served.add(file.name)
 
     def do_POST(self):
         if self.path != '/result':
@@ -95,8 +104,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(204)
         self.end_headers()
         if line == 'pass' or line.startswith('fail '):
-            self.server.passed = line == 'pass'
-            self.server.done.set()
+            server = cast(ProbeServer, self.server)
+            server.passed = line == 'pass'
+            server.done.set()
 
 
 def adb(*args, allow_missing=False):
@@ -112,10 +122,7 @@ def run(package, apk):
     if adb('shell', 'pm', 'path', package, allow_missing=True):
         raise RuntimeError('Probe package already exists')
     windows_apk = subprocess.check_output(['wslpath', '-w', apk], text=True).strip()
-    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
-        server.served = set()
-        server.done = threading.Event()
-        server.passed = False
+    with ProbeServer() as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         adb('reverse', '--no-rebind', DEVICE_PORT, f'tcp:{server.server_port}')
         try:

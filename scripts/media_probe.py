@@ -78,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
             / (
                 "apps/desktop/node_modules/hls.js/dist"
                 if name == "hls.min.js"
-                else "native/sources/media"
+                else "native/builtin/media"
             )
             / name
         )

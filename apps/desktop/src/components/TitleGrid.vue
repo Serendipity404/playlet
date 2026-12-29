@@ -22,17 +22,18 @@ defineEmits<{ open: [drama: Drama] }>()
   </div>
 </template>
 <style scoped>
-.titles { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(142px, 43%),1fr)); gap:24px 18px }
-button { display:block; text-align:left; min-width:0; align-self:start }
+.titles { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(140px, 45%),1fr)); gap:22px 14px }
+button { display:block; text-align:left; min-width:0; align-self:start; border-radius:8px }
 button:hover .title { color:var(--hot) }
-.title,.subtitle { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-.title { margin:11px 0 4px; font-size:15px }
-.subtitle { font-size:13px; color:var(--muted) }
+.title,.subtitle { display:block; overflow:hidden; text-overflow:ellipsis }
+.title { margin:9px 0 3px; font-size:1.04rem; line-height:1.4; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2 }
+.subtitle { font-size:.88rem; color:var(--muted); white-space:nowrap }
 .rank,.update,.badge { position:absolute; color:#fff; background:#151315b8; border-radius:6px; padding:3px 7px; font-size:12px }
 .badge { bottom:9px; right:8px; max-width:94% }
 .rank,.update { top:8px; left:8px }
 .rank { font:italic 800 18px/1.3 system-ui }
-.update,.top,.track i { background:var(--accent) }
+.update,.top { background:var(--accent); color:var(--ink) }
+.track i { background:var(--accent) }
 .track { position:absolute; bottom:0; inset-inline:0; background:#ffffff80; height:4px }
 .track i { display:block; height:100% }
 </style>

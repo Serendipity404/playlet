@@ -127,7 +127,7 @@ class _DetailState extends State<_Detail> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             ClipRRect(
-                              borderRadius: BorderRadius.circular(16),
+                              borderRadius: BorderRadius.circular(8),
                               child: SizedBox(
                                 width: 110,
                                 height: 156,
@@ -147,7 +147,14 @@ class _DetailState extends State<_Detail> {
                                         ?.copyWith(fontWeight: FontWeight.w800),
                                   ),
                                   const SizedBox(height: 10),
-                                  Text(tags.join(' · ')),
+                                  Text(
+                                    tags.join(' · '),
+                                    style: TextStyle(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                    ),
+                                  ),
                                   const SizedBox(height: 8),
                                   Wrap(
                                     children: [
@@ -201,15 +208,7 @@ class _DetailState extends State<_Detail> {
                           const Notice('上次观看的分集已不在列表中，请重新选集'),
                         if ((data['warning'] ?? '') != '')
                           Notice(data['warning']),
-                        if ((drama['description'] ?? '') != '')
-                          Padding(
-                            padding: const EdgeInsets.only(top: 16),
-                            child: Text(
-                              drama['description'],
-                              style: const TextStyle(height: 1.65),
-                            ),
-                          ),
-                        const SizedBox(height: 20),
+                        Divider(height: 30),
                         Text(
                           '选集  ·  ${chapters.length}',
                           style: Theme.of(context).textTheme.titleMedium
@@ -228,22 +227,47 @@ class _DetailState extends State<_Detail> {
                     itemBuilder: (context, i) {
                       final chapter = chapters[i];
                       final p = library.value('progress', chapter['id']);
-                      return ListTile(
-                        selected: i + 1 == resume,
-                        leading: Text('${i + 1}'.padLeft(2, '0')),
-                        title: Text(
-                          (chapter['title'] ?? '') == ''
-                              ? '第 ${i + 1} 集'
-                              : chapter['title'],
+                      return Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                        child: Material(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerLow,
+                          borderRadius: BorderRadius.circular(8),
+                          clipBehavior: Clip.antiAlias,
+                          child: ListTile(
+                            selected: i + 1 == resume,
+                            leading: Text('${i + 1}'.padLeft(2, '0')),
+                            title: Text(
+                              (chapter['title'] ?? '') == ''
+                                  ? '第 ${i + 1} 集'
+                                  : chapter['title'],
+                            ),
+                            subtitle: p == null
+                                ? null
+                                : Text('已看 ${clock(number(p['positionMs']))}'),
+                            trailing: const Icon(Icons.play_circle_outline),
+                            onTap: () => play(drama, chapters, i + 1),
+                          ),
                         ),
-                        subtitle: p == null
-                            ? null
-                            : Text('已看 ${clock(number(p['positionMs']))}'),
-                        trailing: const Icon(Icons.play_circle_outline),
-                        onTap: () => play(drama, chapters, i + 1),
                       );
                     },
                   ),
+                  if ((drama['description'] ?? '') != '')
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+                      sliver: SliverToBoxAdapter(
+                        child: Text(
+                          drama['description'],
+                          style: TextStyle(
+                            height: 1.65,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               );
             },

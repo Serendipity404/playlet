@@ -353,6 +353,27 @@ func TestEngineCatalogInstallUpdateDisableUninstall(t *testing.T) {
 	}
 }
 
+func TestSignedHotUpdateReplacesOlderBundledSource(t *testing.T) {
+	manifest := testManifest("sorani", false)
+	manifest.Version = "9.0.0"
+	e, _ := testEngine(t, false, []testEntry{{manifest: manifest, script: demoScript}})
+	ctx := context.Background()
+	view := catalogEntry(e.Catalog(ctx, true), manifest.ID)
+	if view == nil || !view.Installed || !view.UpdateAvailable {
+		t.Fatalf("signed update not offered for bundled station: %+v", view)
+	}
+	inst, err := e.Install(ctx, OfficialRepoID, manifest.ID)
+	if err != nil || inst.Version != manifest.Version || inst.Origin != OfficialRepoID {
+		t.Fatalf("signed hot update: %+v (%v)", inst, err)
+	}
+	if err := e.RestoreBundled(); err != nil {
+		t.Fatal(err)
+	}
+	if restored := installedInfo(e.InstalledList(), manifest.ID); restored == nil || restored.Version != manifest.Version {
+		t.Fatalf("restore replaced newer signed installation: %+v", restored)
+	}
+}
+
 func TestRestoreBundledModules(t *testing.T) {
 	dir := t.TempDir()
 	netm := newTestNet(t)
@@ -398,6 +419,48 @@ func TestRestoreBundledModules(t *testing.T) {
 	}
 	if !enabled["hongguo"] || !enabled["ikanbot"] {
 		t.Fatalf("restored state did not persist: %+v", enabled)
+	}
+}
+
+func TestBundledSnapshotUpgradePreservesDisabledModuleState(t *testing.T) {
+	dir := t.TempDir()
+	netm := newTestNet(t)
+	e, err := Open(dir, netm, false, "1.0.4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetEnabled("sorani", false); err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+
+	old := testManifest("sorani", false)
+	old.Version = "0.9.0"
+	manifest, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := []byte(`{"cookies":{},"cache":{}}`)
+	origin := originMeta{Repository: "bundled", SHA256: digestOf([]byte(demoScript))}
+	if err := e.writeModuleFiles(old, manifest, []byte(demoScript), origin, false); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "modules", old.ID, "state.json")
+	if err := os.WriteFile(path, state, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(dir, netm, false, "1.0.4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	module := reopened.installed[old.ID]
+	if module == nil || CompareVersions(module.Version, old.Version) <= 0 || module.Enabled {
+		t.Fatalf("expected updated disabled module, got %+v", module)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, state) {
+		t.Fatalf("state was not preserved: %q (%v)", got, err)
 	}
 }
 

@@ -91,7 +91,8 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
   int _position = 0;
   int _duration = 0;
   int? _scrub;
-  bool _failed = false;
+  String _failure = '';
+  bool get _failed => _failure.isNotEmpty;
   bool _switching = false;
   bool _visible = true;
   bool _fullscreen = false;
@@ -206,7 +207,7 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
         _autoPlay = true;
         _quality = _preferredQuality;
       }
-      _failed = false;
+      _failure = '';
       _switching = false;
       _finished = false;
     });
@@ -267,10 +268,16 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
       if (url.scheme != 'http' ||
           url.host != '127.0.0.1' ||
           url.userInfo.isNotEmpty) {
-        _fail(id);
+        _fail(id, '播放地址无效，请重新加载');
         return;
       }
-      final video = VideoPlayerController.networkUrl(url);
+      final hls =
+          plan['format'] == 'hls' ||
+          (plan['format'] == null && url.path.toLowerCase().endsWith('.m3u8'));
+      final video = VideoPlayerController.networkUrl(
+        url,
+        formatHint: hls ? VideoFormat.hls : null,
+      );
       _video = video;
       await video.initialize().timeout(const Duration(seconds: 25));
       if (id != _generation) return;
@@ -308,9 +315,31 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
           }
         }
       }
+    } on CoreError catch (error) {
+      _fail(id, error.message);
+    } on TimeoutException {
+      _fail(id, '媒体连接超时，请检查网络后重试');
+    } on PlatformException catch (error) {
+      _fail(id, _mediaFailure(error.message));
+    } on FormatException {
+      _fail(id, '播放地址无效，请重新加载');
     } catch (_) {
       _fail(id);
     }
+  }
+
+  String? _mediaFailure(String? description) {
+    final detail = description?.toLowerCase() ?? '';
+    if (RegExp(
+      r'decod|codec|extractor|renderer|unrecognized|format unsupported',
+    ).hasMatch(detail)) {
+      return '此设备无法解码当前线路，请尝试其他清晰度或站源';
+    }
+    if (RegExp(r'http|network|timed? ?out|connect|socket|fetch')
+        .hasMatch(detail)) {
+      return '无法连接媒体，请检查网络或站源代理后重试';
+    }
+    return null;
   }
 
   void _preloadNext(int id) {
@@ -346,7 +375,7 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
         .catchError((Object _) {});
   }
 
-  void _fail(int id) {
+  void _fail(int id, [String? reason]) {
     if (id != _generation) return;
     final previous = _plan;
     _save();
@@ -357,7 +386,14 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
         number(previous['routeIndex']) + 1 < number(previous['routeCount']);
     setState(() {
       _switching = fallback;
-      _failed = !fallback;
+      _failure = fallback
+          ? ''
+          : reason ??
+                (widget.offline
+                    ? '无法读取离线文件，请检查下载是否完整'
+                    : previous == null
+                    ? '该分集暂无可用线路，请重新加载或切换站源'
+                    : '当前线路暂时无法播放，请重试或切换站源');
     });
     if (fallback) {
       _load(previous: previous);
@@ -369,9 +405,12 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
   void _changed() {
     final value = _video!.value;
     final id = _generation;
-    if (value.hasError) return _fail(id);
+    if (value.hasError) return _fail(id, _mediaFailure(value.errorDescription));
     if (value.isBuffering && value.isPlaying) {
-      _watchdog ??= Timer(const Duration(seconds: 25), () => _fail(id));
+      _watchdog ??= Timer(
+        const Duration(seconds: 25),
+        () => _fail(id, '媒体连接超时，请检查网络后重试'),
+      );
     } else {
       _watchdog?.cancel();
       _watchdog = null;
@@ -594,6 +633,8 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
   Widget _options() => Builder(
     builder: (context) {
       final qualities = _qualities;
+      final route = number(_plan?['routeIndex']) + 1;
+      final routeCount = number(_plan?['routeCount']);
       final actual = number(_plan?['quality']);
       final selected = _quality == 0
           ? 0
@@ -601,77 +642,86 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
       final label = _quality == 0
           ? (actual > 0 ? '自动 · ${actual}P' : '清晰度')
           : (actual > 0 ? '${actual}P' : '${_quality}P');
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          if (qualities.isNotEmpty)
-            PopupMenuButton<int>(
-              tooltip: '清晰度',
-              initialValue: selected,
-              onSelected: _changeQuality,
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (routeCount > 1 && !widget.offline)
+              TextButton(
+                onPressed: route < routeCount ? () => _fail(_generation) : null,
+                child: Text('线路 $route/$routeCount'),
+              ),
+            if (qualities.isNotEmpty)
+              PopupMenuButton<int>(
+                tooltip: '清晰度',
+                initialValue: selected,
+                onSelected: _changeQuality,
+                onOpened: () => _hide?.cancel(),
+                onCanceled: _reveal,
+                itemBuilder: (_) => [
+                  for (final q in [0, ...qualities])
+                    CheckedPopupMenuItem(
+                      value: q,
+                      checked: q == selected,
+                      child: Text(q == 0 ? '自动' : '${q}P'),
+                    ),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(label),
+                ),
+              ),
+            PopupMenuButton<double>(
+              tooltip: '播放倍速',
+              initialValue: _speed,
+              onSelected: _changeSpeed,
               onOpened: () => _hide?.cancel(),
               onCanceled: _reveal,
               itemBuilder: (_) => [
-                for (final q in [0, ...qualities])
+                for (final speed in const [
+                  .5,
+                  .75,
+                  1.0,
+                  1.25,
+                  1.5,
+                  1.75,
+                  2.0,
+                  2.5,
+                  3.0,
+                ])
                   CheckedPopupMenuItem(
-                    value: q,
-                    checked: q == selected,
-                    child: Text(q == 0 ? '自动' : '${q}P'),
+                    value: speed,
+                    checked: speed == _speed,
+                    child: Text('$speed×'),
                   ),
               ],
               child: Padding(
                 padding: const EdgeInsets.all(12),
-                child: Text(label),
+                child: Text(_speed == 1 ? '倍速' : '$_speed×'),
               ),
             ),
-          PopupMenuButton<double>(
-            tooltip: '播放倍速',
-            initialValue: _speed,
-            onSelected: _changeSpeed,
-            onOpened: () => _hide?.cancel(),
-            onCanceled: _reveal,
-            itemBuilder: (_) => [
-              for (final speed in const [
-                .5,
-                .75,
-                1.0,
-                1.25,
-                1.5,
-                1.75,
-                2.0,
-                2.5,
-                3.0,
-              ])
-                CheckedPopupMenuItem(
-                  value: speed,
-                  checked: speed == _speed,
-                  child: Text('$speed×'),
+            if (_hasComments)
+              IconButton(
+                tooltip: '弹幕设置',
+                onPressed: () => _commentSettings(context),
+                icon: Icon(
+                  _comments
+                      ? Icons.subtitles_rounded
+                      : Icons.subtitles_off_outlined,
                 ),
-            ],
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(_speed == 1 ? '倍速' : '$_speed×'),
-            ),
-          ),
-          if (_hasComments)
-            IconButton(
-              tooltip: '弹幕设置',
-              onPressed: () => _commentSettings(context),
-              icon: Icon(
-                _comments
-                    ? Icons.subtitles_rounded
-                    : Icons.subtitles_off_outlined,
               ),
-            ),
-          if (!widget.offline &&
-              _source?['cast'] != false &&
-              _plan?['cast'] != false)
-            IconButton(
-              tooltip: '投屏',
-              onPressed: () => _cast(context),
-              icon: const Icon(Icons.cast_rounded),
-            ),
-        ],
+            if (!widget.offline &&
+                _source?['cast'] != false &&
+                _plan?['cast'] != false)
+              IconButton(
+                tooltip: '投屏',
+                onPressed: () => _cast(context),
+                icon: const Icon(Icons.cast_rounded),
+              ),
+          ],
+        ),
       );
     },
   );
@@ -771,12 +821,9 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
               color: Colors.white60,
             ),
             const SizedBox(height: 14),
-            Text(
-              widget.offline
-                  ? '离线文件暂时无法播放，请检查下载是否完整'
-                  : widget.drama['source'] == 'hongguo'
-                  ? '红果暂未提供可播放的视频'
-                  : '当前线路暂时无法播放',
+            Semantics(
+              liveRegion: true,
+              child: Text(_failure, textAlign: TextAlign.center),
             ),
             const SizedBox(height: 16),
             Wrap(

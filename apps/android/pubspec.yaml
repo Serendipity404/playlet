@@ -1,7 +1,7 @@
 name: playlet
 description: "Playlet · 个人影视库与播放器"
 publish_to: 'none'
-version: 1.0.3+9
+version: 1.0.4+10
 
 environment:
   sdk: ^3.13.5

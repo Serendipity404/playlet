@@ -168,11 +168,11 @@ async function clearCache() {
 </template>
 
 <style scoped>
-.settings { max-width:980px; display:grid; gap:18px; grid-template-columns:minmax(0,1fr) }
-.settings > section { border:1px solid var(--line); border-radius:18px; background:var(--panel); padding:clamp(16px,2.5vw,28px); overflow-wrap:anywhere }
-h2,.row,label { display:flex; align-items:center; flex-wrap:wrap; gap:12px }
-h2 { font-size:19px }
-h3 { font-size:15px; margin:20px 0 10px }
+.settings { max-width:920px; display:grid; gap:12px; grid-template-columns:minmax(0,1fr) }
+.settings > section { border:1px solid var(--line); border-radius:10px; background:var(--panel); padding:clamp(14px,2.5vw,24px); overflow-wrap:anywhere }
+h2,.row,label { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+h2 { font-size:1.28rem }
+h3 { font-size:1rem; margin:18px 0 10px }
 .row > button:last-child:not(.pl-primary) { margin-left:auto }
 article { border-top:1px solid var(--line); padding:16px 0 }
 article:last-child { padding-bottom:0 }

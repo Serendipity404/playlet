@@ -19,6 +19,10 @@ export function playbackUrl(plan: Pick<Plan, 'url' | 'decryptedUrl'>) {
   return plan.decryptedUrl || plan.url
 }
 
+export function usesHls(plan: Pick<Plan, 'format'>, url: URL) {
+  return plan.format === 'hls' || (!plan.format && /\.m3u8$/i.test(url.pathname))
+}
+
 export function activeQuality(requested: number, actual: number | undefined, available: number[]): number {
   if (requested === 0) return 0
   return actual && available.includes(actual) ? actual : requested

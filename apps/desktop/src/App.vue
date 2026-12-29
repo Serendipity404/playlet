@@ -67,16 +67,16 @@ async function logout() {
 
 <template>
   <Workspace v-if="user" :key="user.id" :user="user" @account="user = $event" @logout="logout" />
-  <main v-else class="pl-auth">
+  <main v-else class="pl-auth" data-theme="dark">
     <div class="auth-art">
       <div class="pl-brand"><img src="/mark.svg" alt="" />Playlet</div>
-      <div><span class="pl-kicker">PLAYLET ORIGINAL</span><h2>天光之间</h2><p>原创无声短片　·　全 2 集</p></div>
+      <div><h2>天光之间</h2><p>Playlet 放映室 · 原创无声短片</p></div>
     </div>
     <div class="auth-body">
       <LoadState v-if="!ready" :loading="!error" :error="error" @retry="start" />
       <form v-else @submit.prevent="submit">
-        <img src="/mark.svg" alt="Playlet" width="44" />
-        <h1>{{ register ? '创建本地账号' : '欢迎回来' }} <span class="pl-tag">{{ channelLabel }}</span></h1>
+        <img class="auth-mark" src="/mark.svg" alt="Playlet" width="44" height="44" />
+        <h1>{{ register ? '创建本地账号' : '登录' }} <span class="pl-tag">{{ channelLabel }}</span></h1>
         <p>{{ first ? '首个账号将成为这台设备的管理员。' : '收藏、追剧和观看进度保存在这台设备上。' }}</p>
         <label for="username">用户名</label>
         <div class="auth-input"><UserRound /><input id="username" v-model="name" required maxlength="32" autocomplete="username" placeholder="输入用户名" /></div>
@@ -93,12 +93,13 @@ async function logout() {
 </template>
 
 <style scoped>
-.pl-auth { display:grid; grid-template-columns: 1.2fr minmax(430px, 1fr); height:100%; overflow:auto }
-.auth-art { display:flex; flex-direction:column; justify-content:space-between; padding:clamp(36px,5vw,88px); background:linear-gradient(180deg,#21172d52,transparent 45%,#130d1bd4),url('/cloud.jpg') 60% center/cover; color:white }
-.auth-art h2 { font:600 clamp(38px,5vw,76px)/1.2 var(--serif); letter-spacing:.12em; margin:16px 0 }
+.pl-auth { display:grid; grid-template-columns:1.18fr minmax(340px,1fr); height:100%; overflow:auto; background:var(--bg); color:var(--fg) }
+.auth-art { display:flex; flex-direction:column; justify-content:space-between; padding:clamp(30px,5vw,74px); background:linear-gradient(180deg,#21172d77,transparent 45%,#181418ed),url('/cloud.jpg') 60% center/cover; color:#fff7ec }
+.auth-art h2 { font:700 clamp(2.4rem,5vw,4.85rem)/1.17 var(--serif); letter-spacing:.055em; margin:0 }
 .auth-body { display:grid; place-items:center; padding:36px }
 form { width:min(100%,350px) }
-h1 { margin:26px 0 10px; font-size:30px }
+.auth-mark { display:none }
+h1 { margin:0 0 12px; font-size:2rem }
 form p { margin:0 0 32px; color:var(--muted); line-height:1.7 }
 label { display:block; margin:20px 0 9px; font-weight:600 }
 .auth-input { display:flex; align-items:center; gap:12px; padding:0 12px 0 16px; height:48px; color:var(--muted); background:var(--panel); border:1px solid var(--line); border-radius:12px }
@@ -107,5 +108,5 @@ input { flex:1; width:0; color:var(--fg); background:none; border:0; outline:non
 .auth-error { margin-top:14px; color:var(--accent); overflow-wrap:anywhere }
 .pl-primary { margin-top:28px; width:100%; height:46px }
 .pl-link { margin:20px auto 0; display:flex }
-@media(max-width:760px) { .pl-auth { display:block } .auth-art { display:none } .auth-body { min-height:100% } }
+@media(max-width:760px) { .pl-auth { display:block } .auth-art { display:none } .auth-body { min-height:100%; padding:24px } .auth-mark { display:block; margin-bottom:20px } }
 </style>

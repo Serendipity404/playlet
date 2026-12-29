@@ -311,8 +311,8 @@ function confirm() {
     </div>
     <LoadState :loading="store.loading.value" :error="store.error.value" :empty="store.data.value && !storeItems.length ? '索引中暂无模块' : ''" @retry="loadStore()">
       <section v-for="item in storeItems" :key="`${item.repositoryId}:${item.id}`">
-        <div><strong>{{ item.name }} · {{ item.version }} <span v-if="item.adult && !isFamily" class="pl-tag adult">限制级</span><span v-if="moduleOrigin(item)" class="pl-tag">{{ moduleOrigin(item) }}</span><span v-if="item.updateAvailable" class="pl-tag">可更新</span></strong><p>{{ item.description }}</p>
-          <small v-if="item.installedVersion">已安装 {{ item.installedVersion }}</small>
+        <div><strong>{{ item.name }}</strong><span class="pl-tag">{{ item.updateAvailable ? '可更新' : item.installedVersion ? '已安装' : '未安装' }}</span><span v-if="item.adult && !isFamily" class="pl-tag adult">限制级</span><p>{{ item.description }}</p>
+          <small>{{ item.installedVersion && item.updateAvailable ? `${item.installedVersion} → ${item.version}` : item.version }}</small>
         </div>
         <button class="pl-secondary" :disabled="busy" @click="prepare(item)">{{ installedIds.has(item.id) ? '预览更新' : '预览安装' }}</button>
       </section>
@@ -361,15 +361,15 @@ function confirm() {
 </template>
 <style scoped>
 section,form,footer,label { display:flex; align-items:center; gap:14px; flex-wrap:wrap }
-section,form { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px; margin-bottom:10px }
-section > div { flex:1; min-width:150px; overflow-wrap:anywhere }
+section,form { background:var(--panel); border:1px solid var(--line); border-radius:9px; padding:14px 16px; margin-bottom:8px }
+section > div { flex:1; min-width:min(150px,100%); overflow-wrap:anywhere }
 p,small { color:var(--muted); line-height:1.6; margin:4px 0 }
 form { margin-top:16px }
 form > input { min-width:120px; flex:1; background:var(--bg); border:1px solid var(--line); border-radius:9px; color:var(--fg); padding:11px }
 form input[type=url] { flex:3 }
 label { gap:8px; cursor:pointer }
 .pl-heading,section + h2 { margin-top:32px }
-dialog { width:min(530px,90vw); color:inherit; background:var(--bg); border-radius:20px; border:0; padding:30px; overflow-wrap:anywhere }
+dialog { width:min(530px,90vw); color:inherit; background:var(--bg); border-radius:12px; border:1px solid var(--line); padding:clamp(16px,4vw,28px); overflow-wrap:anywhere }
 dialog:modal { overscroll-behavior:contain }
 dialog::backdrop { background:#151316aa; overflow:hidden; overscroll-behavior:contain }
 dialog label { margin:14px 0 }

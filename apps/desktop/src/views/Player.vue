@@ -8,7 +8,7 @@ import {
 } from 'lucide-vue-next'
 import { call } from '../services/core'
 import type { Entry, Plan, Playback, Source } from '../services/media'
-import { activeQuality, episodeAt, feedStepForKey, feedStepForWheel, loadPlan, playbackUrl, playerPreferences } from '../services/playback'
+import { activeQuality, episodeAt, feedStepForKey, feedStepForWheel, loadPlan, playbackUrl, playerPreferences, usesHls } from '../services/playback'
 import { message } from '../services/request'
 import DanmakuOverlay from '../components/DanmakuOverlay.vue'
 import CastPanel from '../components/CastPanel.vue'
@@ -219,13 +219,22 @@ function failed(id: number, reason?: string) {
   }
   release(previous?.session)
   busy.value = false
-  error.value = reason || (props.local ? '无法读取离线文件，请检查下载是否完整' : '当前线路暂时无法播放')
+  error.value = reason || (props.local ? '无法读取离线文件，请检查下载是否完整' : '该分集暂无可用线路，请重新加载或切换站源')
+}
+const networkFailure = '无法连接媒体，请检查网络或站源代理后重试'
+const decodeFailure = '此设备无法解码当前线路，请尝试其他清晰度或站源'
+function mediaFailure(error: MediaError | null) {
+  if (error?.code === MediaError.MEDIA_ERR_NETWORK) return networkFailure
+  if (error?.code === MediaError.MEDIA_ERR_DECODE || error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) return decodeFailure
+  return '当前线路暂时无法播放，请重试或切换站源'
 }
 function attach(next: Plan, id: number) {
   const v = video.value!
   const source = playbackUrl(next)
   const url = new URL(source)
-  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') return failed(id)
+  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.username || url.password) {
+    return failed(id, '播放地址无效，请重新加载')
+  }
   listeners = new AbortController()
   const on = (event: string, fn: () => void) => v.addEventListener(event, fn, { signal: listeners!.signal })
   const ready = () => {
@@ -235,9 +244,9 @@ function attach(next: Plan, id: number) {
   const wait = () => {
     clearTimeout(watchdog)
     busy.value = true
-    watchdog = window.setTimeout(() => failed(id), 25000)
+    watchdog = window.setTimeout(() => failed(id, '媒体连接超时，请检查网络后重试'), 25000)
   }
-  on('error', () => { if (v.error) failed(id) })
+  on('error', () => { if (v.error) failed(id, mediaFailure(v.error)) })
   on('waiting', wait)
   on('playing', () => { ready(); playing.value = true; reveal() })
   on('canplay', ready)
@@ -261,23 +270,32 @@ function attach(next: Plan, id: number) {
     }
   })
   wait()
-  if (/\.m3u8$/i.test(url.pathname) && Hls.isSupported()) {
-    hls = new Hls({ enableWorker: false })
-    hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) failed(id) })
-    hls.attachMedia(v)
-    hls.loadSource(source)
-  } else v.src = source
   v.defaultPlaybackRate = v.playbackRate = prefs.speed
+  if (usesHls(next, url)) {
+    if (Hls.isSupported()) {
+      hls = new Hls({ enableWorker: false })
+      hls.on(Hls.Events.ERROR, (_, data) => {
+        if (data.fatal) failed(id, data.type === Hls.ErrorTypes.NETWORK_ERROR ? networkFailure : decodeFailure)
+      })
+      hls.on(Hls.Events.MANIFEST_PARSED, () => { if (id === generation && autoplay) play(id) })
+      hls.attachMedia(v)
+      hls.loadSource(source)
+      return
+    }
+    if (!v.canPlayType('application/vnd.apple.mpegurl')) return failed(id, decodeFailure)
+  }
+  v.src = source
   if (autoplay) play(id)
 }
 function play(id: number) {
-  video.value?.play().catch((cause: DOMException) => {
+  const v = video.value
+  v?.play().catch((cause: DOMException) => {
     if (id !== generation || cause.name === 'AbortError') return
     if (cause.name === 'NotAllowedError') {
       clearTimeout(watchdog)
       busy.value = false
       show('点击播放继续观看')
-    } else failed(id)
+    } else failed(id, mediaFailure(v.error))
   })
 }
 function toggle() {
@@ -452,7 +470,7 @@ onBeforeUnmount(() => {
       </div>
       <CastPanel v-if="panel === 'cast' && !feedMode" class="options" :episode="current" :quality="quality" :position="position" :duration="duration"
         @start="casting = true; video?.pause()" @position="remotePosition" @close="endCast" />
-      <div v-if="error" class="failure">
+      <div v-if="error" class="failure" role="status">
         <VideoOff :size="38" />
         <strong>{{ error }}</strong>
         <div class="actions">
@@ -465,6 +483,7 @@ onBeforeUnmount(() => {
       <output v-if="notice" role="status">{{ notice }}</output>
       <footer v-if="!casting && !feedMode">
         <div class="play-options">
+          <button v-if="!local && plan && plan.routeCount > 1" class="line" :disabled="busy || plan.routeIndex + 1 >= plan.routeCount" title="切换到下一条线路" @click="failed(generation)">线路 {{ plan.routeIndex + 1 }}/{{ plan.routeCount }}</button>
           <select v-if="!local && plan?.qualities?.length" aria-label="清晰度" :disabled="busy" :value="displayQuality" @change="changeQuality(+($event.target as HTMLSelectElement).value)">
             <option :value="0">自动{{ plan.quality ? ` · ${plan.quality}p` : '' }}</option>
             <option v-for="q in plan.qualities.filter(n => n > 0)" :key="q" :value="q">{{ q }}p</option>
@@ -510,7 +529,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.cinema { --accent:#ff603d; display:flex; height:100%; width:100%; position:relative; background:#101114; color:#fafafa; outline:none; container-type:inline-size; font:14px/1.5 system-ui,sans-serif; text-align:left; }
+.cinema { --accent:#edb481; display:flex; height:100%; width:100%; position:relative; background:#171613; color:#f4ece1; outline:none; container-type:inline-size; font:1rem/1.5 system-ui,sans-serif; text-align:left; }
 .cinema * { box-sizing:border-box; }
 .cinema.feed { justify-content:center; background:#08090b; }
 .stage { flex:1; min-width:0; background:#060708; display:grid; place-items:center; position:relative; overflow:hidden; container-type:inline-size; }
@@ -531,8 +550,9 @@ header button[aria-expanded=true] { color:var(--accent) }
 .options label { display:flex; justify-content:space-between; align-items:center; margin-bottom:15px }
 .options input { width:auto; appearance:auto; background:none; margin:0; flex-shrink:1; min-width:0 }
 .options input[type=checkbox] { width:20px }
-.play-options { display:flex; gap:8px; justify-content:flex-end; margin-bottom:6px }
-select { border:0; color:white; background:#282930d9; padding:6px 10px; border-radius:8px; cursor:pointer; color-scheme:dark }
+.play-options { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; margin-bottom:6px }
+select,.line { border:1px solid #ffffff1f; color:#fff7ec; background:#201d1bd9; padding:5px 9px; border-radius:7px; cursor:pointer; color-scheme:dark }
+.line:focus-visible,select:focus-visible { outline-color:var(--accent) }
 strong { font-size:18px; }
 header strong,header span,nav b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 header span { max-width:45%; }
@@ -559,16 +579,16 @@ input[type=range]::-webkit-slider-thumb { appearance:none; width:12px; height:12
 .failure { display:grid; justify-items:center; gap:16px; text-align:center; color:#ddd; z-index:1; max-width:85%; overflow-wrap:anywhere }
 .actions button { background:#26282d; padding:10px 16px; }
 .actions svg { width:17px; }
-.actions .accent { background:var(--accent); color:#fff; }
-output { position:absolute; bottom:25%; background:#22242aee; padding:9px 16px; border-radius:9px; z-index:2; pointer-events:none; }
-aside { background:#16171b; width:clamp(246px,23%,340px); padding:18px 14px; display:flex; flex-direction:column; border-left:1px solid #ffffff0e; }
+.actions .accent { background:var(--accent); color:#26180e; }
+output { position:absolute; bottom:25%; background:#28231fee; padding:9px 16px; border-radius:8px; z-index:2; pointer-events:none; }
+aside { background:#1d1a17; width:clamp(246px,23%,340px); padding:16px 12px; display:flex; flex-direction:column; border-left:1px solid #ffffff16; }
 .rail-title { padding:0 5px 14px 12px; }
 .rail-title button { margin-left:auto; }
 nav { overflow:auto; scrollbar-width:thin; scrollbar-color:#45464c transparent; }
 nav button { justify-content:start; width:100%; padding:14px; gap:14px; margin-bottom:4px; }
 nav b { font-weight:500; }
 nav small,nav svg { flex:none; width:20px; font-variant-numeric:tabular-nums; }
-nav [aria-current=true] { background:#ff603d1c; color:var(--accent); }
+nav [aria-current=true] { background:#edb48125; color:var(--accent); }
 @container (max-width:820px) { aside { position:absolute; inset:0 0 0 auto; z-index:3; box-shadow:-12px 0 32px #0007; max-width:90%; } }
 @container (max-width:600px) { .volume { display:none; } .bar { gap:1px; } header,footer { padding-inline:10px; } button { padding:5px; } }
 @container (max-width:480px) { header span { display:none } header { gap:4px } }

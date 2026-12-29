@@ -62,7 +62,6 @@ onMounted(() => {
         </div>
       </div>
       <p v-if="error" class="pl-warning" role="alert">{{ error }}</p>
-      <p v-if="item.description || item.desc" class="intro">{{ item.description || item.desc }}</p>
       <LoadState :loading="loading" :error="detailError" @retry="load">
         <p v-if="data?.warning" class="pl-warning">{{ data.warning }}</p>
         <div class="pl-heading">
@@ -84,23 +83,28 @@ onMounted(() => {
           </div>
         </LoadState>
       </LoadState>
+      <p v-if="item.description || item.desc" class="intro">{{ item.description || item.desc }}</p>
     </article>
   </dialog>
 </template>
 <style scoped>
-dialog { width:min(780px,94vw); max-height:88vh; color:inherit; background:var(--bg); border:none; padding:0; border-radius:22px; box-shadow:0 20px 100px #0004 }
-dialog::backdrop { background:#120f16a3 }
-article { padding:clamp(22px,3vw,40px); overflow-wrap:anywhere }
-.close { position:absolute; top:12px; right:12px; z-index:1 }
-.summary { display:grid; grid-template-columns:24% 1fr; gap:26px; align-items:center }
-h2 { padding-right:25px; font-size:26px }
-.buttons { display:flex; flex-wrap:wrap; gap:10px; margin-top:22px }
+dialog { width:min(810px,94vw); max-height:88vh; color:inherit; background:var(--bg); border:1px solid var(--line); padding:0; border-radius:14px; box-shadow:0 18px 70px #0007 }
+dialog::backdrop { background:#12100db5 }
+article { padding:clamp(16px,3vw,34px); overflow-wrap:anywhere }
+.close { position:absolute; top:9px; right:9px; z-index:1; background:var(--panel) }
+.summary { display:grid; grid-template-columns:minmax(100px,156px) minmax(0,1fr); gap:clamp(12px,3.5vw,28px); align-items:center; padding:clamp(14px,3vw,26px); border:1px solid var(--line); background:var(--panel); border-radius:10px }
+h2 { padding-right:16px; font:700 clamp(1.45rem,3vw,2rem)/1.24 var(--serif) }
+.buttons { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px }
 [aria-pressed=true] svg { color:var(--hot); fill:currentColor }
-p,.pl-heading span { color:var(--muted); line-height:1.8 }
-.intro { margin:24px 0 }
-.pl-heading { margin-top:28px }
-.episodes { display:grid; grid-template-columns:repeat(auto-fit,minmax(98px,1fr)); gap:10px }
-.episodes button { padding:12px; border-radius:10px; background:var(--panel); border:1px solid var(--line); overflow-wrap:anywhere }
-.episodes button:hover,.episodes button[aria-current],.episodes button[aria-pressed=true] { background:var(--tint); color:var(--hot); border-color:var(--accent) }
-@media(max-width:650px) { .summary { grid-template-columns:1fr } .summary > :first-child { max-width:110px } }
+p,.pl-heading span { color:var(--muted); line-height:1.7 }
+.intro { margin:22px 0 0; padding-top:16px; border-top:1px solid var(--line) }
+.pl-heading { margin-top:22px }
+.episodes { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(118px,100%),1fr)); gap:8px }
+.episodes button { padding:10px; min-height:40px; border-radius:8px; background:var(--panel); border:1px solid var(--line); overflow-wrap:anywhere }
+.episodes button:hover,.episodes button[aria-current],.episodes button[aria-pressed=true] { background:var(--tint); color:var(--hot); border-color:var(--hot) }
+@media(max-width:480px) {
+  .summary { grid-template-columns:minmax(66px,96px) minmax(0,1fr); align-items:start }
+  .buttons { margin-top:12px }
+  .buttons button { padding:6px 8px }
+}
 </style>

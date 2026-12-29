@@ -7,7 +7,8 @@ Playlet 1.0 使用独立设计的站源运行时和分发协议。站源源码�
 - 核心在 Go 内嵌 JavaScript 沙箱（Goja）中同步执行 `main.js`；脚本不能访问文件系统、定时器或非白名单网络。
 - 每个模块包含 `manifest.json`（清单）与 `main.js`。清单字段：`id`、`name`、`version`、`apiVersion`、`minAppVersion`、`adult`、`continuousFeed`、`description`、`hosts`、`capabilities`。回调：`categories`、`list`、`search`、`detail`、`resolve`，可选 `danmaku`、`account`、`login`、`logout`。
 - dns/重定向/播放网关均按 `hosts` 白名单校验；`danmaku` 能力要求解析返回 `danmakuId`，`continuousFeed` 声明开启竖屏刷剧。播放解析可返回多线路 `routes`、清晰度 `qualities`、字幕/弹幕 ID 或 `cencKey`。
-- 默认公开快照包含 6 个非限制级站源：`guipian`、`hanxiaoquan`、`hongguo`、`ikanbot`、`sorani`、`taiquan`；另有核心内置的 `playlet` 放映室。限制级目录单独含 13 个标记 `adult: true` 的站源。红果模块 v1.1.0 起通过 App 接口获取完整剧集/多清晰度线路（支持逐线路 `cencKey`、逐页弹幕），公开页仅作为降级路径。
+- 默认公开快照包含 6 个非限制级站源：`guipian`、`hanxiaoquan`、`hongguo`、`ikanbot`、`sorani`、`taiquan`；另有核心内置的 `playlet` 放映室。限制级目录单独含 13 个标记 `adult: true` 的站源。红果模块 v1.1.0 起通过 App 接口获取完整剧集/多清晰度线路（支持逐线路 `cencKey`、逐页弹幕），公开页仅作为降级路径；韩小圈 v1.0.2 修复多播放线路分集串线；青空 v1.0.1 支持无后缀 HLS 与备用线路。
+- 当前签名目录的 `updatedAt` 为 `2026-12-29T00:39:00Z`，可用性阶段记录与 1.0.4 验收结果见站源仓库的 [tests/availability.md](https://github.com/Serendipity404/playlet-sources/blob/main/tests/availability.md)。
 - 宿主 `crypto` 除通用摘要/编码/AES 外还提供字节安全的十六进制原语（`md5Hex`、`sha256Hex`、`sha512Hex`、`sm3Hex`、`hexToUtf8`、`utf8ToHex`、`base64ToHex`、`hexToBase64`、`aesCbcEncryptRawHex`、`aesCbcDecryptRawHex`）；不增加网络权限，所有请求仍受白名单约束。
 
 ## 签名目录与更新流程

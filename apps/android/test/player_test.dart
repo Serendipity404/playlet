@@ -40,6 +40,7 @@ class _Bridge extends Core {
           'quality': actual,
           'qualities': planQualities,
           'url': 'http://127.0.0.1:8000/test.mp4',
+          'format': 'mp4',
           if (decrypt)
             'decryptedUrl': 'http://127.0.0.1:8000/test.mp4?decrypt=1',
           'routeIndex': 0,
@@ -48,7 +49,8 @@ class _Bridge extends Core {
       case 'fallback':
         return {
           'session': params['playbackSession'],
-          'url': 'http://127.0.0.1:8000/test.m3u8',
+          'url': 'http://127.0.0.1:8000/test.mp4',
+          'format': 'hls',
           'routeIndex': 1,
           'routeCount': 2,
         };
@@ -86,6 +88,7 @@ class _Video extends VideoPlayerPlatform {
   final disposed = <int>[];
   final seeks = <Duration>[];
   final uris = <String>[];
+  final formatHints = <VideoFormat?>[];
   final speeds = <double>[];
   Duration position = Duration.zero;
 
@@ -94,6 +97,7 @@ class _Video extends VideoPlayerPlatform {
   @override
   Future<int> createWithOptions(VideoCreationOptions options) async {
     uris.add(options.dataSource.uri ?? '');
+    formatHints.add(options.dataSource.formatHint);
     final stream = StreamController<VideoEvent>();
     events.add(stream);
     position = Duration.zero;
@@ -320,6 +324,8 @@ void main() {
       );
       await tester.pump();
       expect(bridge.requests('fallback').single['playbackSession'], 's1');
+      expect(video.uris[1], video.uris[0]);
+      expect(video.formatHints, [null, VideoFormat.hls]);
       expect(bridge.requests('release'), isEmpty);
       expect(video.seeks.map((d) => d.inMilliseconds), [6123, 6123]);
       video.events.last.add(VideoEvent(eventType: VideoEventType.completed));

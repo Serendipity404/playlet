@@ -42,7 +42,7 @@ const available = computed(() => allSources.value.filter(item => item.available 
 function sourceFor(item: Drama) { return available.value.find(source => source.id === item.source) }
 const selected = ref('')
 const source = computed(() => available.value.find(item => item.id === selected.value))
-const dark = computed(() => preference(entries.value, 'theme') === 'dark')
+const dark = computed(() => preference(entries.value, 'theme') !== 'light')
 const page = ref<Page>('discover')
 const draft = ref('')
 const query = ref('')
@@ -117,7 +117,7 @@ function closePlayer() {
           </select><ChevronDown />
         </div>
         <form class="search" role="search" @submit.prevent="navigate('discover', draft.trim())">
-          <Search /><input v-model="draft" aria-label="搜索剧名" maxlength="120" :placeholder="source?.search ? `在${source.name}搜索剧名` : '当前站源不支持搜索'" :disabled="!source?.search" />
+          <Search /><input v-model="draft" aria-label="搜索剧名" maxlength="120" enterkeyhint="search" :placeholder="source?.search ? `在${source.name}搜索剧名` : '当前站源不支持搜索'" :disabled="!source?.search" />
           <button v-if="draft || query" type="button" aria-label="清空搜索" @click="navigate('discover')"><X /></button>
           <button v-if="draft" type="submit" class="pl-link">搜索</button>
         </form>
@@ -155,14 +155,14 @@ function closePlayer() {
 
 <style scoped>
 .workspace { height:100%; display:grid; grid-template-columns:210px minmax(0,1fr); background:var(--bg); color:var(--fg) }
-aside { display:flex; flex-direction:column; padding:28px 16px 18px; overflow-y:auto; background:var(--panel); border-right:1px solid var(--line) }
-.pl-brand { margin:0 12px 36px }
-nav { display:grid; gap:5px; margin-bottom:18px }
+aside { display:flex; flex-direction:column; padding:26px 14px 16px; overflow-y:auto; background:var(--panel); border-right:1px solid var(--line) }
+.pl-brand { margin:0 12px 28px }
+nav { display:grid; gap:4px; margin-bottom:16px }
 nav + nav { margin-top:auto }
-nav p { color:var(--muted); margin:28px 15px 8px; font-size:12px; letter-spacing:.1em }
-nav button { display:flex; gap:14px; align-items:center; font-weight:550; font-size:15px; padding:13px 16px; border-radius:13px }
+nav p { color:var(--muted); margin:20px 13px 5px; font-size:.84rem; }
+nav button { display:flex; gap:12px; align-items:center; font-weight:550; font-size:1rem; padding:11px 13px; border-radius:8px; border-inline-start:2px solid transparent; text-align:start; min-height:42px }
 nav button:hover { background:var(--soft) }
-nav button[aria-current] { background:var(--tint); color:var(--hot); font-weight:700 }
+nav button[aria-current] { background:var(--tint); color:var(--hot); font-weight:700; border-inline-start-color:var(--hot) }
 nav svg { width:20px; height:20px }
 .profile { display:flex; align-items:center; padding:18px 4px 0 8px; gap:10px; border-top:1px solid var(--line) }
 .profile b { display:grid; place-items:center; background:var(--tint); color:var(--hot); border-radius:50%; width:36px; height:36px }
@@ -171,17 +171,18 @@ nav svg { width:20px; height:20px }
 .profile small { color:var(--muted); margin-top:2px }
 .body { min-height:0; display:flex; flex-direction:column; --gap:clamp(22px,3.4vw,60px) }
 header,.search,.switcher { display:flex; align-items:center; gap:12px }
-header { padding:20px var(--gap); gap:20px }
-.switcher { gap:8px; font-weight:600; position:relative; min-width:0 }
-.switcher svg { position:absolute; pointer-events:none; left:0 }
-.switcher svg:last-child { left:auto; right:0; width:15px }
-select { appearance:none; border:none; background:transparent; color:inherit; padding:8px 20px 8px 26px; min-width:0; max-width:200px; text-overflow:ellipsis; cursor:pointer }
-.search { margin-left:auto; width:min(44%,390px); color:var(--muted); background:var(--panel); box-shadow:inset 0 0 0 1px var(--line); border-radius:28px; padding:0 16px; height:42px }
-.search:focus-within { box-shadow:inset 0 0 0 1px var(--accent) }
+header { padding:14px var(--gap); gap:16px; border-bottom:1px solid var(--line) }
+.switcher { gap:8px; font-weight:650; position:relative; min-width:0; background:var(--panel); border:1px solid var(--line); border-radius:8px }
+.switcher svg { position:absolute; pointer-events:none; left:9px; color:var(--muted) }
+.switcher svg:last-child { left:auto; right:8px; width:14px }
+select { appearance:none; border:none; border-radius:8px; background:transparent; color:inherit; padding:9px 28px 9px 34px; min-width:0; max-width:200px; text-overflow:ellipsis; cursor:pointer }
+select option { background:var(--panel); color:var(--fg) }
+.search { margin-left:auto; width:min(48%,400px); color:var(--muted); background:var(--panel); box-shadow:inset 0 0 0 1px var(--line); border-radius:8px; padding:0 13px; min-height:40px }
+.search:focus-within { box-shadow:inset 0 0 0 1px var(--hot) }
 .search input { background:none; outline:0; border:0; padding:0; color:var(--fg); min-width:0; flex:1 }
 .search button { display:flex }
-main { flex:1; overflow:auto }
-.content { padding:4px var(--gap) 46px; max-width:1600px; margin:auto }
+main { flex:1; overflow:auto; scrollbar-width:thin }
+.content { padding:24px var(--gap) 46px; max-width:1600px; margin:auto }
 @media (max-width:960px) {
   .workspace { grid-template-columns:76px minmax(0,1fr) }
   aside { padding-inline:10px }

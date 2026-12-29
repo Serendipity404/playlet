@@ -14,7 +14,7 @@ export interface Detail { drama: Drama; chapters: Chapter[]; warning?: string }
 export interface Playback extends Detail { index: number; positionMs: number; local?: boolean }
 export interface Plan {
   url: string; decryptedUrl?: string; session: string; routeIndex: number; routeCount: number
-  quality: number; qualities: number[]; danmakuId?: string
+  format?: 'hls' | 'mp4'; quality: number; qualities: number[]; danmakuId?: string
 }
 export interface DownloadJob {
   id: string; drama: Drama; chapter: Chapter; index: number

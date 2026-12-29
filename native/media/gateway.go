@@ -125,12 +125,12 @@ func (g *Gateway) ResolveWithClient(owner, source string, routes []Route, qualit
 		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 			continue
 		}
+		r.URL = parsed.String()
 		r.Format = strings.ToLower(strings.TrimSpace(r.Format))
 		if r.Format == "" {
-			if strings.Contains(strings.ToLower(parsed.Path), ".m3u8") {
+			r.Format = "mp4"
+			if isPlaylistURL(r.URL) {
 				r.Format = "hls"
-			} else {
-				r.Format = "mp4"
 			}
 		}
 		if r.Format != "mp4" && r.Format != "hls" {
@@ -143,7 +143,6 @@ func (g *Gateway) ResolveWithClient(owner, source string, routes []Route, qualit
 	}
 	available := routeQualities(clean, qualities)
 	selectedIndex, actualQuality := selectRoute(clean, available, quality)
-	selectedRoute := clean[selectedIndex]
 	id := randomToken(24)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{ID: id, Source: source, Owner: owner, Routes: clean, clientFor: clientFor, Index: selectedIndex, Quality: actualQuality, Qualities: available, DanmakuID: danmakuID, Title: title, ctx: ctx, cancel: cancel, refs: map[string]ref{}, cencRoute: -1}
@@ -156,15 +155,20 @@ func (g *Gateway) ResolveWithClient(owner, source string, routes []Route, qualit
 	g.sessions[id] = s
 	g.mu.Unlock()
 
-	base := g.base + "/media/" + id + "/video"
+	return g.routePlan(s, selectedIndex, actualQuality), nil
+}
+
+func (g *Gateway) routePlan(s *Session, index, quality int) map[string]any {
+	base := g.base + "/media/" + s.ID + "/video"
+	route := s.Routes[index]
 	plan := map[string]any{
-		"session": id, "url": base, "headers": map[string]string{}, "routeIndex": selectedIndex, "routeCount": len(clean),
-		"quality": actualQuality, "qualities": available, "danmakuId": danmakuID,
+		"session": s.ID, "url": base, "headers": map[string]string{}, "routeIndex": index, "routeCount": len(s.Routes),
+		"format": route.Format, "quality": quality, "qualities": s.Qualities, "danmakuId": s.DanmakuID,
 	}
-	if len(selectedRoute.CENCKey) > 0 {
+	if len(route.CENCKey) > 0 {
 		plan["decryptedUrl"] = base + "?decrypt=1"
 	}
-	return plan, nil
+	return plan
 }
 
 // routeQualities returns the descending, de-duplicated list of playable
@@ -327,22 +331,12 @@ func (g *Gateway) Fallback(id, owner string) (map[string]any, error) {
 	s.Index++
 	index := s.Index
 	s.refs = map[string]ref{}
+	if quality := s.Routes[index].Quality; quality > 0 {
+		s.Quality = quality
+	}
+	plan := g.routePlan(s, index, s.Quality)
 	s.mu.Unlock()
 	removeSessionFiles(s)
-	base := g.base + "/media/" + id + "/video"
-	route := s.Routes[index]
-	routeQuality := route.Quality
-	if routeQuality <= 0 {
-		routeQuality = s.Quality
-	}
-	s.Quality = routeQuality
-	plan := map[string]any{
-		"session": id, "url": base, "headers": map[string]string{}, "routeIndex": index, "routeCount": len(s.Routes),
-		"quality": routeQuality, "qualities": s.Qualities, "danmakuId": s.DanmakuID,
-	}
-	if len(route.CENCKey) > 0 {
-		plan["decryptedUrl"] = base + "?decrypt=1"
-	}
 	return plan, nil
 }
 
@@ -415,7 +409,7 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request) {
 			http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 			return
 		}
-		if route.Format == "hls" || strings.Contains(strings.ToLower(route.URL), ".m3u8") {
+		if route.Format == "hls" {
 			g.servePlaylist(w, r, s, route.URL, route.Headers)
 			return
 		}
@@ -521,18 +515,15 @@ func (g *Gateway) servePlaylist(w http.ResponseWriter, r *http.Request, s *Sessi
 		if err != nil {
 			return "", err
 		}
-		abs := base.ResolveReference(u).String()
-		isList := variant || strings.Contains(strings.ToLower(u.Path), ".m3u8") || strings.Contains(strings.ToLower(strings.SplitN(abs, "?", 2)[0]), ".m3u8")
-		if !isList && strings.Contains(strings.ToLower(u.Path), "m3u8") {
-			isList = true
+		abs := base.ResolveReference(u)
+		if (abs.Scheme != "http" && abs.Scheme != "https") || abs.Host == "" || abs.User != nil {
+			return "", errors.New("invalid playlist URI")
 		}
-		if isPlaylistURL(abs) {
-			isList = true
-		}
+		isList := variant || isPlaylistURL(abs.String())
 		s.mu.Lock()
 		s.seq++
 		id := fmt.Sprintf("%d", s.seq)
-		s.refs[id] = ref{URL: abs, Headers: headers, Playlist: isList}
+		s.refs[id] = ref{URL: abs.String(), Headers: headers, Playlist: isList}
 		s.mu.Unlock()
 		return g.base + "/media/" + s.ID + "/r/" + id, nil
 	})
@@ -553,12 +544,16 @@ func isPlaylistURL(raw string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.HasSuffix(strings.ToLower(u.Path), ".m3u8") || strings.Contains(strings.ToLower(u.Path), "playlist") || strings.Contains(strings.ToLower(u.Path), "/m3u8")
+	return strings.HasSuffix(strings.ToLower(u.Path), ".m3u8")
 }
 
 // rewritePlaylist rewrites URI lines and URI="..." attributes of an HLS
 // playlist. It returns "" on malformed input.
 func rewritePlaylist(body string, mapURI func(string, bool) (string, error)) string {
+	first, _, _ := strings.Cut(body, "\n")
+	if strings.TrimRight(first, "\r") != "#EXTM3U" {
+		return ""
+	}
 	variant := false
 	lines := strings.Split(body, "\n")
 	out := make([]string, 0, len(lines))

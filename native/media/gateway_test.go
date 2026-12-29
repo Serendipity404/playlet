@@ -1,7 +1,6 @@
 package media
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -48,6 +47,9 @@ func TestMediaDirectRangeCORSAndRelease(t *testing.T) {
 	plan, err := g.Resolve("owner", "demo", []Route{{URL: upstream.URL + "/v.mp4", Headers: map[string]string{"X-Token": "abc"}}}, 0, []int{720}, "", "测试")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if plan["format"] != "mp4" {
+		t.Fatalf("progressive plan = %v", plan)
 	}
 	local := plan["url"].(string)
 	if !strings.HasPrefix(local, "http://127.0.0.1:") || !strings.Contains(local, "/media/") {
@@ -141,26 +143,33 @@ func TestMediaQualitySelectionAndRouteCENCKey(t *testing.T) {
 }
 
 func TestMediaHLSRewriteAndFallback(t *testing.T) {
-	var base string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Referer") != "https://authorized.example/player" {
+			http.Error(w, "missing referer", http.StatusForbidden)
+			return
+		}
 		switch r.URL.Path {
-		case "/master.m3u8":
-			fmt.Fprintf(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nlow/index.m3u8\n")
-		case "/low/index.m3u8":
+		case "/start":
+			http.Redirect(w, r, "/playlist/master", http.StatusFound)
+		case "/playlist/master":
+			fmt.Fprintf(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nlow/index\n")
+		case "/playlist/low/index":
 			fmt.Fprintf(w, "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:4,\nseg0.ts\n#EXTINF:4,\nseg1.ts\n#EXT-X-ENDLIST\n")
-		case "/low/key.bin":
+		case "/playlist/low/key.bin":
 			_, _ = w.Write([]byte("0123456789abcdef"))
-		case "/low/seg0.ts", "/low/seg1.ts":
-			_, _ = w.Write([]byte("segment-" + strings.TrimPrefix(r.URL.Path, "/low/")))
+		case "/playlist/low/seg0.ts", "/playlist/low/seg1.ts":
+			_, _ = w.Write([]byte("segment-" + strings.TrimPrefix(r.URL.Path, "/playlist/low/")))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer upstream.Close()
-	base = upstream.URL
-	_ = base
 	g := testGateway(t)
-	routes := []Route{{URL: upstream.URL + "/bad.m3u8", Format: "hls"}, {URL: upstream.URL + "/master.m3u8", Format: "hls"}}
+	headers := map[string]string{"Referer": "https://authorized.example/player"}
+	routes := []Route{
+		{URL: upstream.URL + "/bad.mp4", Format: "mp4", Headers: headers},
+		{URL: upstream.URL + "/start", Format: "hls", Headers: headers},
+	}
 	plan, err := g.Resolve("o", "demo", routes, 0, nil, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -175,10 +184,19 @@ func TestMediaHLSRewriteAndFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	master, _ := http.Get(next["url"].(string))
+	if plan["format"] != "mp4" || next["format"] != "hls" || next["url"] != plan["url"] {
+		t.Fatalf("same loopback URL must switch format on fallback: before %v, after %v", plan, next)
+	}
+	master, err := http.Get(next["url"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if master.StatusCode != http.StatusOK || master.Header.Get("Content-Type") != "application/vnd.apple.mpegurl" {
+		t.Fatalf("master response = %d %s", master.StatusCode, master.Header.Get("Content-Type"))
+	}
 	masterBody, _ := io.ReadAll(master.Body)
 	master.Body.Close()
-	if !strings.Contains(string(masterBody), "http://127.0.0.1:") || strings.Contains(string(masterBody), "/low/index.m3u8") {
+	if !strings.Contains(string(masterBody), "http://127.0.0.1:") || strings.Contains(string(masterBody), "low/index") {
 		t.Fatalf("master not rewritten: %s", masterBody)
 	}
 	// Fetch the rewritten variant URL.
@@ -223,5 +241,14 @@ func TestMediaHLSRewriteAndFallback(t *testing.T) {
 	if string(sb) != "segment-seg0.ts" {
 		t.Fatalf("segment = %q", sb)
 	}
-	_ = context.Background()
+}
+
+func TestRewritePlaylistRejectsHTML(t *testing.T) {
+	result := rewritePlaylist("<!DOCTYPE html>\n<html>Service unavailable</html>", func(uri string, _ bool) (string, error) {
+		t.Fatalf("tried to rewrite an HTML response as a media URI: %q", uri)
+		return "", nil
+	})
+	if result != "" {
+		t.Fatalf("rewrote an HTML response as HLS: %q", result)
+	}
 }

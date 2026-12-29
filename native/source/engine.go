@@ -877,7 +877,8 @@ func (e *Engine) installDownloaded(dl downloadedModule) (InstalledView, error) {
 		Repository: dl.origin, RepositoryName: dl.repositoryName, Version: dl.manifest.Version,
 		SHA256: dl.sha256, InstalledAt: installedAt, Proof: dl.proof,
 	}
-	if err := e.writeModuleFiles(dl.manifest, dl.manifestBytes, dl.script, meta); err != nil {
+	preserveState := exists && (existing.Origin == dl.origin || existing.Origin == "bundled" && dl.origin == OfficialRepoID)
+	if err := e.writeModuleFiles(dl.manifest, dl.manifestBytes, dl.script, meta, preserveState); err != nil {
 		testRT.Close()
 		return InstalledView{}, err
 	}
@@ -920,7 +921,7 @@ func (e *Engine) installedViewLocked(inst *Installed) InstalledView {
 	}
 }
 
-func (e *Engine) writeModuleFiles(manifest srcapi.Manifest, manifestBytes, script []byte, meta originMeta) error {
+func (e *Engine) writeModuleFiles(manifest srcapi.Manifest, manifestBytes, script []byte, meta originMeta, preserveState bool) error {
 	modulesDir := filepath.Join(e.dir, "modules")
 	if err := os.MkdirAll(modulesDir, 0o700); err != nil {
 		return errors.New("无法创建站源目录")
@@ -950,7 +951,7 @@ func (e *Engine) writeModuleFiles(manifest srcapi.Manifest, manifestBytes, scrip
 	if err := os.RemoveAll(backup); err != nil {
 		return err
 	}
-	if existing := e.installed[manifest.ID]; existing != nil && existing.Origin == meta.Repository {
+	if preserveState {
 		if state, err := os.ReadFile(filepath.Join(target, "state.json")); err == nil && len(state) <= 4<<20 {
 			if err := os.WriteFile(filepath.Join(tmp, "state.json"), state, 0o600); err != nil {
 				return err

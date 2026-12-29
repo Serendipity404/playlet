@@ -6,18 +6,34 @@
 
 ## 版本与下载
 
-最新安装包发布在 [GitHub Releases](https://github.com/Serendipity404/playlet/releases/latest)。每个版本包含 1.0.3 的两个构建通道与三个平台（本地构建产物位于 `release/`，不纳入源码仓库）：
+最新安装包发布在 [GitHub Releases](https://github.com/Serendipity404/playlet/releases/latest)。每个版本包含 1.0.4 的两个构建通道与三个平台（本地构建产物位于 `release/`，不纳入源码仓库）：
 
 | 文件 | 平台 | 通道 |
 | --- | --- | --- |
-| `Playlet-1.0.3-android-arm64-x64.apk` | Android 7.0+（arm64-v8a / x86_64） | 个人版 |
-| `Playlet-1.0.3-windows-x64-setup.exe` | Windows 10/11 x64（需要 WebView2 Runtime，未签名） | 个人版 |
-| `Playlet-1.0.3-linux-amd64.deb` | Debian/Ubuntu x64 | 个人版 |
-| `Playlet-1.0.3-family-android-arm64-x64.apk` | Android 7.0+ | 家庭版 |
-| `Playlet-1.0.3-family-windows-x64-setup.exe` | Windows 10/11 x64 | 家庭版 |
-| `Playlet-1.0.3-family-linux-amd64.deb` | Debian/Ubuntu x64 | 家庭版 |
+| `Playlet-1.0.4-android-arm64-x64.apk` | Android 7.0+（arm64-v8a / x86_64） | 个人版 |
+| `Playlet-1.0.4-windows-x64-setup.exe` | Windows 10/11 x64（需要 WebView2 Runtime，未签名） | 个人版 |
+| `Playlet-1.0.4-linux-amd64.deb` | Debian/Ubuntu x64 | 个人版 |
+| `Playlet-1.0.4-family-android-arm64-x64.apk` | Android 7.0+ | 家庭版 |
+| `Playlet-1.0.4-family-windows-x64-setup.exe` | Windows 10/11 x64 | 家庭版 |
+| `Playlet-1.0.4-family-linux-amd64.deb` | Debian/Ubuntu x64 | 家庭版 |
 
-执行 `sha256sum -c SHA256SUMS` 校验下载文件（每个 Release 同时附 `SHA256SUMS`）。Linux 可运行 `sudo apt install ./Playlet-1.0.3-linux-amd64.deb` 安装程序、WebKitGTK 与解码插件；apt 源中的 ffmpeg/gstreamer 插件用于回退解码。
+执行 `sha256sum -c SHA256SUMS` 校验下载文件（每个 Release 同时附 `SHA256SUMS`）。Linux 可运行 `sudo apt install ./Playlet-1.0.4-linux-amd64.deb` 安装程序、WebKitGTK 与解码插件；apt 源中的 ffmpeg/gstreamer 插件用于回退解码。
+
+1.0.4 重点修复 Android 与桌面播放器对 MP4/HLS 线路格式的识别、失败重试与线路切换提示，更新韩小圈 1.0.2（修复多线路分集串线）与青空 1.0.1 适配器，并整理原创图标与双端界面。详细结果与平台验收记录见 [1.0.4 验证记录](docs/verification-1.0.4.md)。
+
+## 界面预览
+
+以下截图取自 1.0.4 待交付的个人版安装包（Android APK 与 Linux deb）。
+
+**Android 个人版**
+
+<img src="docs/assets/android-home.png" width="24%" alt="Android 首页：Playlet 放映室、继续观看与红果短剧推荐封面"> <img src="docs/assets/android-detail.png" width="24%" alt="Android 详情页：红果短剧共 99 集，可续播与选集"> <img src="docs/assets/android-player.png" width="24%" alt="Android 播放页：红果短剧竖屏画面"> <img src="docs/assets/android-settings.png" width="24%" alt="Android 我的页面：默认清晰度、默认倍速与局域网同步">
+
+**Linux 桌面个人版**
+
+<img src="docs/assets/desktop-home.png" width="49%" alt="桌面首页：放映室、红果短剧推荐与侧边导航"> <img src="docs/assets/desktop-detail.png" width="49%" alt="桌面详情弹窗：韩小圈共 8 集与选集列表">
+
+<img src="docs/assets/desktop-player.png" width="100%" alt="桌面播放页：韩小圈 HLS 播放与右侧选集">
 
 ## 两个构建通道
 

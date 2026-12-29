@@ -52,6 +52,14 @@ class Discover extends StatelessWidget {
         actions: [
           TextButton.icon(
             onPressed: () => choose(context),
+            style: TextButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
+              foregroundColor: Theme.of(context).colorScheme.onSurface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            ),
             icon: const Icon(Icons.expand_more),
             iconAlignment: IconAlignment.end,
             label: ConstrainedBox(
@@ -65,6 +73,7 @@ class Discover extends StatelessWidget {
               ),
             ),
           ),
+          const SizedBox(width: 12),
         ],
       ),
       body: source == null
@@ -97,18 +106,18 @@ class _ShortFilmState extends State<_ShortFilm> {
       }
       final drama = items(snapshot.data).first;
       return Padding(
-        padding: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.only(bottom: 22),
         child: Material(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(12),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: () => showDetail(context, widget.library, drama),
             child: Ink(
-              height: 164,
               decoration: const BoxDecoration(
                 image: DecorationImage(
                   image: AssetImage('assets/cloud.jpg'),
                   fit: BoxFit.cover,
+                  alignment: Alignment.centerRight,
                 ),
               ),
               child: Ink(
@@ -116,51 +125,54 @@ class _ShortFilmState extends State<_ShortFilm> {
                   gradient: LinearGradient(
                     begin: Alignment.centerLeft,
                     end: Alignment.centerRight,
-                    colors: [Color(0xdd14151a), Color(0x5014151a)],
+                    colors: [Color(0xf018151b), Color(0x3518151b)],
                   ),
                 ),
-                padding: const EdgeInsets.all(20),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Text(
-                            'PLAYLET   /   放映室',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                              letterSpacing: 1.2,
-                              fontSize: 12,
+                padding: const EdgeInsets.fromLTRB(18, 20, 14, 20),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 114),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Text(
+                              'Playlet 放映室',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xfff5d4ae),
+                                fontSize: 12,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 14),
-                          Text(
-                            drama['title'],
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 25,
-                              fontWeight: FontWeight.w900,
-                              color: Colors.white,
+                            const SizedBox(height: 8),
+                            Text(
+                              drama['title'],
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 25,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                              ),
                             ),
-                          ),
-                          Text(
-                            '原创短片  ·  ${drama['episodes']} 集  ·  离线可看',
-                            style: const TextStyle(color: Colors.white),
-                          ),
-                        ],
+                            Text(
+                              '原创无声短片 · ${drama['episodes']} 集',
+                              style: const TextStyle(color: Color(0xfff7e9da)),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const CircleAvatar(
-                      radius: 23,
-                      backgroundColor: accent,
-                      foregroundColor: Colors.black,
-                      child: Icon(Icons.play_arrow_rounded, size: 30),
-                    ),
-                  ],
+                      const SizedBox(width: 10),
+                      const CircleAvatar(
+                        radius: 20,
+                        backgroundColor: accent,
+                        foregroundColor: playletInk,
+                        child: Icon(Icons.play_arrow_rounded, size: 26),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

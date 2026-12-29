@@ -94,21 +94,18 @@ class _ShelfState extends State<Shelf> {
         final updated = kind == 'follow' ? updates[drama['id']] : null;
         final count = number(updated?['episodes']);
         final hasNew = count > number(drama['episodes']);
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
+        return Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          clipBehavior: Clip.antiAlias,
           child: InkWell(
-            borderRadius: BorderRadius.circular(16),
             onTap: () =>
                 showDetail(context, library, hasNew ? updated! : drama),
             child: Row(
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: SizedBox(
-                    width: 72,
-                    height: 98,
-                    child: Cover(library.bridge, drama),
-                  ),
+                SizedBox(
+                  width: 72,
+                  height: 98,
+                  child: Cover(library.bridge, drama),
                 ),
                 const SizedBox(width: 14),
                 Expanded(

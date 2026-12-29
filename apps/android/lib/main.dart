@@ -218,10 +218,10 @@ class _AccountState extends State<_Account> {
                 const Brand(),
                 const SizedBox(height: 30),
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(24),
+                  borderRadius: BorderRadius.circular(12),
                   child: Image.asset(
                     'assets/cloud.jpg',
-                    height: 130,
+                    height: 112,
                     fit: BoxFit.cover,
                   ),
                 ),

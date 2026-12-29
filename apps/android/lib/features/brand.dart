@@ -5,17 +5,33 @@ import 'package:flutter/material.dart';
 
 import '../core/core.dart';
 
-const accent = Color(0xffff603d);
+const accent = Color(0xffedb481);
+const playletInk = Color(0xff26180e);
+
 ThemeData cinema(bool light) {
   final base = ColorScheme.fromSeed(
     seedColor: accent,
     brightness: light ? Brightness.light : Brightness.dark,
   );
   final colors = base.copyWith(
-    primary: light ? const Color(0xffb53310) : const Color(0xffff8265),
-    surface: light ? const Color(0xfffaf8f3) : const Color(0xff121214),
-    surfaceContainer: light ? const Color(0xfff1eee7) : const Color(0xff212124),
-    onSurface: light ? const Color(0xff201e1b) : const Color(0xfffaf7f3),
+    primary: light ? const Color(0xff804422) : accent,
+    onPrimary: light ? Colors.white : playletInk,
+    primaryContainer: light ? const Color(0xfff0e0d0) : const Color(0xff342a21),
+    onPrimaryContainer: light ? const Color(0xff804422) : accent,
+    surface: light ? const Color(0xfff4f0e8) : const Color(0xff171613),
+    surfaceContainerLow: light
+        ? const Color(0xfffbf8f2)
+        : const Color(0xff1c1a17),
+    surfaceContainer: light ? const Color(0xffebe4d9) : const Color(0xff201e1b),
+    surfaceContainerHigh: light
+        ? const Color(0xffe6ded1)
+        : const Color(0xff2c2823),
+    onSurface: light ? const Color(0xff25211d) : const Color(0xfff4ece1),
+    onSurfaceVariant: light ? const Color(0xff655d53) : const Color(0xffbdb0a1),
+    outlineVariant: light ? const Color(0xffddd3c5) : const Color(0xff39332c),
+  );
+  final corners = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(10),
   );
   return ThemeData(
     useMaterial3: true,
@@ -34,23 +50,50 @@ ThemeData cinema(bool light) {
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: accent,
-        foregroundColor: const Color(0xff20100d),
+        foregroundColor: playletInk,
         minimumSize: const Size(48, 48),
-        textStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+        shape: corners,
+        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
       ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        shape: corners,
+        minimumSize: const Size(48, 44),
+      ),
+    ),
+    cardTheme: CardThemeData(
+      color: colors.surfaceContainerLow,
+      elevation: 0,
+      shape: corners.copyWith(side: BorderSide(color: colors.outlineVariant)),
+    ),
+    dividerTheme: DividerThemeData(color: colors.outlineVariant),
+    chipTheme: ChipThemeData(
+      backgroundColor: colors.surface,
+      selectedColor: colors.primaryContainer,
+      side: BorderSide(color: colors.outlineVariant),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: colors.surfaceContainer,
+      fillColor: colors.surfaceContainerLow,
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide.none,
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(color: colors.outlineVariant),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(color: colors.outlineVariant),
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: colors.surface,
-      height: 70,
-      indicatorColor: accent.withValues(alpha: .19),
+      backgroundColor: colors.surfaceContainerLow,
+      height: 66,
+      elevation: 0,
+      indicatorShape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+      ),
+      indicatorColor: colors.primaryContainer,
       iconTheme: WidgetStateProperty.resolveWith(
         (states) => IconThemeData(
           color: states.contains(WidgetState.selected)
@@ -81,21 +124,24 @@ class Notice extends StatelessWidget {
   final VoidCallback? retry;
   final IconData icon;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(18),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, color: Theme.of(context).colorScheme.primary),
-        const SizedBox(height: 10),
-        Text('$message', textAlign: TextAlign.center),
-        if (retry != null)
-          TextButton.icon(
-            onPressed: retry,
-            icon: const Icon(Icons.refresh),
-            label: const Text('重试'),
-          ),
-      ],
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          const SizedBox(height: 10),
+          Text('$message', textAlign: TextAlign.center),
+          if (retry != null)
+            TextButton.icon(
+              onPressed: retry,
+              icon: const Icon(Icons.refresh),
+              label: const Text('重试'),
+            ),
+        ],
+      ),
     ),
   );
 }
@@ -106,17 +152,19 @@ class Brand extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      ClipRRect(
-        borderRadius: BorderRadius.circular(9),
-        child: Image.asset('assets/mark.png', width: 32, height: 32),
+      Image.asset(
+        'assets/mark.png',
+        width: 33,
+        height: 33,
+        excludeFromSemantics: true,
       ),
       const SizedBox(width: 8),
       const Text(
         'Playlet',
         style: TextStyle(
-          fontWeight: FontWeight.w900,
-          letterSpacing: -1,
-          fontSize: 23,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -.8,
+          fontSize: 22,
         ),
       ),
     ],
@@ -156,8 +204,11 @@ class _CoverState extends State<Cover> {
     }
     final empty = ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainer,
-      child: const Center(
-        child: Icon(Icons.movie_filter_outlined, color: accent),
+      child: Center(
+        child: Icon(
+          Icons.movie_outlined,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
       ),
     );
     return FutureBuilder<Uint8List?>(

@@ -45,12 +45,15 @@ watch([() => props.source.id, () => props.query], () => {
 <template>
   <template v-if="home">
     <LoadState v-if="hasShorts" :loading="shorts.loading.value" :error="shorts.error.value" @retry="loadShorts">
-      <button v-if="film" class="feature" @click="$emit('open', film)">
-        <span class="pl-kicker">PLAYLET ORIGINAL</span>
-        <strong>{{ film.title }}</strong>
-        <span>{{ film.tags?.join('　·　') }}　 /　{{ film.badge || `${film.episodes} 集` }}</span>
-        <span class="pl-primary"><Play fill="currentColor" />{{ history.has(film.id) ? '继续观看' : '进入放映室' }}</span>
-      </button>
+      <article v-if="film" class="feature">
+        <img src="/cloud.jpg" alt="" class="feature-art" />
+        <div class="feature-content">
+          <p class="feature-series">Playlet 放映室</p>
+          <h1>{{ film.title }}</h1>
+          <p class="feature-meta">原创无声短片 · {{ film.episodes }} 集</p>
+          <button class="pl-primary" @click="$emit('open', film)"><Play fill="currentColor" />{{ history.has(film.id) ? '继续观看' : '查看短片' }}</button>
+        </div>
+      </article>
     </LoadState>
     <section v-if="recent.length">
       <div class="pl-heading"><h2>继续观看</h2><button class="pl-link" @click="$emit('history')">全部历史<ChevronRight /></button></div>
@@ -85,15 +88,19 @@ watch([() => props.source.id, () => props.query], () => {
 </template>
 
 <style scoped>
-.feature { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; width:100%; min-height:clamp(260px,25vw,380px); padding:30px 5%; border-radius:24px; background:linear-gradient(90deg,#241a30bc,transparent 85%),url('/cloud.jpg') center 49%/cover; color:white; text-align:left; text-shadow:0 2px 15px #0005 }
-.feature strong { font:600 clamp(34px,4vw,62px)/1.3 var(--serif); letter-spacing:.11em; margin:14px 0 8px }
-.feature .pl-primary { margin-top:26px; text-shadow:none }
-.feature:hover .pl-primary { background:#e74929 }
+.feature { position:relative; display:grid; align-items:end; min-height:clamp(220px,24vw,350px); overflow:hidden; border-radius:14px; border:1px solid var(--line); background:#211b1d; color:#fff7ec; isolation:isolate }
+.feature-art { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:60% 51% }
+.feature::after { position:absolute; inset:0; z-index:0; content:''; background:linear-gradient(90deg,#17131aeb 0%,#17131a96 34%,#17131a08 78%),linear-gradient(0deg,#17131ac4,transparent 60%) }
+.feature-content { position:relative; z-index:1; justify-self:start; padding:clamp(20px,4vw,48px); }
+.feature-series { margin:0 0 8px; font-size:.9rem; font-weight:650; color:#f5d4ae }
+.feature h1 { font:700 clamp(2.05rem,4.8vw,4.1rem)/1.16 var(--serif); letter-spacing:.035em; margin:0 }
+.feature-meta { margin:10px 0 18px; color:#f7e9da }
+.feature button { width:fit-content; }
 section { scroll-margin-top:10px }
-section + section,.feature + section { margin-top:30px }
-.recent { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr)); gap:12px }
-.recent button { display:flex; align-items:center; background:var(--panel); padding:16px; border-radius:14px; gap:12px; text-align:left; color:var(--hot); border:1px solid var(--line) }
-.recent button:hover { border-color:var(--accent) }
+section + section,.feature + section { margin-top:28px }
+.recent { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(202px,100%),1fr)); gap:8px }
+.recent button { display:flex; align-items:center; background:var(--panel); min-height:58px; padding:10px 12px; border-radius:8px; gap:12px; text-align:left; color:var(--hot); border:1px solid var(--line) }
+.recent button:hover { border-color:var(--hot) }
 .recent span { min-width:0; color:var(--muted); font-size:12px; flex:1 }
 .recent strong { display:block; color:var(--fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; margin-bottom:4px }
 </style>

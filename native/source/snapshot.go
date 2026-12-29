@@ -63,16 +63,9 @@ func loadBundledModules() (map[string]bundledModule, error) {
 	return out, nil
 }
 
-type bundledOrigin struct {
-	Repository     string    `json:"repository"`
-	RepositoryName string    `json:"repositoryName"`
-	SHA256         string    `json:"sha256"`
-	InstalledAt    time.Time `json:"installedAt"`
-}
-
-// installBundledLocked writes the embedded public snapshot for any module the
-// user has not removed. Existing installations are left untouched so hot
-// updates survive restarts.
+// installBundledLocked installs the signed public snapshot and refreshes
+// older copies of the same official public sources. Explicit removals, newer
+// installations and modules installed from other repositories stay intact.
 func (e *Engine) installBundledLocked() {
 	modules, err := loadBundledModules()
 	if err != nil || len(modules) == 0 {
@@ -87,29 +80,47 @@ func (e *Engine) installBundledLocked() {
 		if e.removedBundled[id] {
 			continue
 		}
-		dir := filepath.Join(e.dir, "modules", id)
-		if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err == nil {
-			continue
-		}
 		m := modules[id]
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			e.warnings = append(e.warnings, "无法安装内置站源 "+id)
+		dir := filepath.Join(e.dir, "modules", id)
+		prior, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+		preserveState := err == nil && e.refreshBundled(m, dir, prior)
+		if !preserveState && !errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		manifestBytes, _ := json.MarshalIndent(m.manifest, "", "  ")
-		originBytes, _ := json.MarshalIndent(bundledOrigin{
-			Repository: "bundled", RepositoryName: "Playlet 内置站源", SHA256: m.sha256, InstalledAt: time.Now().UTC(),
-		}, "", "  ")
-		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), manifestBytes, 0o600); err != nil {
-			e.warnings = append(e.warnings, "无法安装内置站源 "+id)
+		manifestBytes, err := json.MarshalIndent(m.manifest, "", "  ")
+		if err != nil {
+			e.warnings = append(e.warnings, "无法读取内置站源 "+id)
 			continue
 		}
-		if err := os.WriteFile(filepath.Join(dir, "main.js"), m.script, 0o600); err != nil {
-			e.warnings = append(e.warnings, "无法安装内置站源 "+id)
-			continue
+		origin := originMeta{
+			Repository: "bundled", RepositoryName: "Playlet 内置站源", Version: m.manifest.Version,
+			SHA256: m.sha256, InstalledAt: time.Now().UTC().Format(time.RFC3339),
 		}
-		_ = os.WriteFile(filepath.Join(dir, ".origin.json"), originBytes, 0o600)
+		if err := e.writeModuleFiles(m.manifest, manifestBytes, m.script, origin, preserveState); err != nil {
+			e.warnings = append(e.warnings, "无法安装内置站源 "+id)
+		}
 	}
+}
+
+func (e *Engine) refreshBundled(next bundledModule, dir string, prior []byte) bool {
+	var origin originMeta
+	raw, err := os.ReadFile(filepath.Join(dir, ".origin.json"))
+	if err != nil || json.Unmarshal(raw, &origin) != nil || (origin.Repository != "bundled" && origin.Repository != OfficialRepoID) {
+		return false
+	}
+	previous, err := ParseManifest(prior)
+	if err != nil || previous.Adult || previous.ID != next.manifest.ID {
+		return false
+	}
+	comparison := CompareVersions(next.manifest.Version, previous.Version)
+	if comparison < 0 {
+		return false
+	}
+	script, err := os.ReadFile(filepath.Join(dir, "main.js"))
+	if origin.Repository == "bundled" {
+		return comparison > 0 || err != nil || !e.validateInstalled(previous, prior, script, origin)
+	}
+	return comparison > 0 && err == nil && e.validateInstalled(previous, prior, script, origin)
 }
 
 func (e *Engine) stateIDs() (disabled, removed []string) {

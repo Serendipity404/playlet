@@ -177,7 +177,10 @@ class _SettingsState extends State<Settings> with WidgetsBindingObserver {
             contentPadding: const EdgeInsets.all(16),
             tileColor: Theme.of(context).colorScheme.surfaceContainer,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(22),
+              borderRadius: BorderRadius.circular(10),
+              side: BorderSide(
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
             ),
             leading: const CircleAvatar(
               backgroundColor: accent,
@@ -190,7 +193,8 @@ class _SettingsState extends State<Settings> with WidgetsBindingObserver {
             ),
             subtitle: Text('${admin ? '本机管理员' : '本机用户'}$familyLabel'),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
+          const Divider(height: 14),
           SwitchListTile(
             secondary: const Icon(Icons.light_mode_outlined),
             title: const Text('浅色模式'),
@@ -217,6 +221,7 @@ class _SettingsState extends State<Settings> with WidgetsBindingObserver {
             trailing: const Icon(Icons.chevron_right),
             onTap: _pickSpeed,
           ),
+          const Divider(height: 16),
           if (admin)
             ListTile(
               leading: const Icon(Icons.hub_outlined),
