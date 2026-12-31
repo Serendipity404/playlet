@@ -22,7 +22,7 @@ import (
 	lansync "playlet/sync"
 )
 
-const Version = "1.0.6"
+const Version = "1.0.7"
 
 // Channel is set at link time with -X playlet/service.Channel=family.
 var Channel = "personal"
@@ -40,24 +40,30 @@ type pinnedPreview struct {
 	repo    string
 	id      string
 	data    []byte
+	adult   bool
+	catalog source.PreviewInfo
 	expires time.Time
 }
 
 type application struct {
-	dir      string
-	db       *store.Store
-	net      *netx.Manager
-	eng      *engine.Engine
-	access   sync.RWMutex // Serialize revocation with in-flight authenticated calls.
-	changes  sync.Mutex
-	previews map[string]pinnedPreview
-	players  sync.Map // playback session -> playback
-	sessions sync.Map // login session -> user id
-	devices  devices
-	syncer   *lansync.Manager
-	adultPIN string
-	custom   []customSource
-	channel  string // "personal" or "family"
+	dir         string
+	db          *store.Store
+	net         *netx.Manager
+	eng         *engine.Engine
+	access      sync.RWMutex // Serialize revocation with in-flight authenticated calls.
+	changes     sync.Mutex
+	previews    map[string]pinnedPreview
+	players     sync.Map // playback session -> playback
+	catalog     catalogCache
+	sessions    sync.Map // login session -> user id
+	devices     devices
+	syncer      *lansync.Manager
+	adultPIN    string
+	verifyMu    sync.Mutex
+	verify      *netx.WebProxy
+	verifyOwner string
+	custom      []customSource
+	channel     string // "personal" or "family"
 }
 
 type playback struct{ owner, source string }
@@ -159,11 +165,23 @@ func Request(raw string) (reply string) {
 	if action == "cancelRead" {
 		return a.cancelRead(p)
 	}
+	if action == "checkUpdate" {
+		return result(a.checkUpdate(p))
+	}
 	session := text(p, "session")
+	if action == "sourceVerificationProxyClose" {
+		a.closeVerificationProxy(session, int(numberValue(p["port"])))
+		return result(true, nil)
+	}
 	switch action {
-	case "logout", "register", "login", "restoreSession", "updateUser", "adultSetup", "adultUnlock", "adultLock", "addSource", "removeSource", "installModule", "uninstallModule", "enableModule", "disableModule":
+	case "logout", "register", "login", "restoreSession", "updateUser", "adultSetup", "adultUnlock", "adultLock", "addSource", "removeSource", "installModule", "uninstallModule", "enableModule", "disableModule", "restoreBundledModules":
 		a.access.Lock()
 		defer a.access.Unlock()
+		defer a.catalog.clear()
+	case "sourceLogin", "sourceLogout", "sourceSessionSave", "sourceSessionClear", "saveProxy", "deleteProxy", "setDefaultProxy", "setSourceProxy", "clearCache":
+		a.access.RLock()
+		defer a.access.RUnlock()
+		defer a.catalog.clear()
 	default:
 		a.access.RLock()
 		defer a.access.RUnlock()
@@ -216,6 +234,8 @@ func Request(raw string) (reply string) {
 			return result(nil, denied)
 		}
 		return a.proxyRequest(action, p, user)
+	case "sourceVerificationProxyOpen":
+		return result(a.openVerificationProxy(user, session))
 	case "adultStatus", "adultSetup", "adultUnlock", "adultLock":
 		return a.adultRequest(action, p, user)
 	}
@@ -251,6 +271,9 @@ func (a *application) accounts(action string, p Params) string {
 		r := object(data)
 		u := r["user"].(store.User)
 		a.sessions.Store(text(r, "session"), u.ID)
+		if u.Adult {
+			a.eng.SetAdultUnlocked(true)
+		}
 		r["user"] = a.userView(u, u)
 	case "logout":
 		s := text(p, "session")
@@ -280,6 +303,7 @@ func (a *application) endSession(id int64, owner string) {
 }
 
 func (a *application) lockSession(id int64, owner string) {
+	a.closeVerificationProxy(owner, 0)
 	a.syncer.Cancel(owner)
 	a.releaseAll(owner)
 	a.stopDevices(id, owner)
@@ -288,7 +312,8 @@ func (a *application) lockSession(id int64, owner string) {
 			delete(a.previews, token)
 		}
 	}
-	a.eng.SetAdultUnlocked(a.db.SetAdultAccess(owner, false))
+	active, _ := a.db.SetAdultAccess(owner, false)
+	a.eng.SetAdultUnlocked(active)
 	_ = a.eng.Sources().ClearWebSessions()
 }
 

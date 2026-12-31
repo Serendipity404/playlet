@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"playlet/source"
 )
 
 func resetTestRoot() {
@@ -14,6 +16,25 @@ func resetTestRoot() {
 		a.eng.Close()
 		_ = a.db.Close()
 		root.Store(nil)
+	}
+}
+
+func TestSupJavNativePlaybackErrors(t *testing.T) {
+	for _, tc := range []struct{ src, code, message, want string }{
+		{"supjav", "web_player_required", "SupJav 此条目需使用官网网页播放器", "SupJav 此条目暂无应用内播放线路"},
+		{"supjav", "upstream_changed", "SupJav 播放器结构有变化，请打开官网查看", "SupJav 播放器结构有变化"},
+		{"supjav", "not_found", "SupJav 未提供可用播放线路，请打开官网确认", "SupJav 未提供可用播放线路"},
+		{"supjav", "challenge_required", "需要完成验证", "需要完成验证"},
+		{"other", "web_player_required", "使用网页播放器", "使用网页播放器"},
+	} {
+		err := playbackError(tc.src, &source.SourceError{Code: tc.code, Message: tc.message})
+		var reply struct{ Code, Error string }
+		if jsonErr := json.Unmarshal([]byte(result(nil, err)), &reply); jsonErr != nil {
+			t.Fatal(jsonErr)
+		}
+		if reply.Code != tc.code || reply.Error != tc.want {
+			t.Errorf("%s %s = %+v, want %q", tc.src, tc.code, reply, tc.want)
+		}
 	}
 }
 

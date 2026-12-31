@@ -144,6 +144,10 @@ func publicCover(raw string) string {
 	return u.String()
 }
 
+// DefaultVolumePreference belongs to the current device and account.
+const DefaultVolumePreference = "defaultVolume"
+const RestrictedVolumePreference = "restrictedDefaultVolume"
+
 func cleanPreference(r Record) (map[string]any, error) {
 	v := r.Value["value"]
 	var valid bool
@@ -161,6 +165,9 @@ func cleanPreference(r Record) (map[string]any, error) {
 	case "quality":
 		n, ok := integer(v)
 		valid = ok && n <= 4320
+	case DefaultVolumePreference, RestrictedVolumePreference:
+		n, ok := integer(v)
+		valid = ok && n <= 100
 	case "danmakuOpacity":
 		n, ok := number(v)
 		valid = ok && n >= 0 && n <= 1

@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'core/core.dart';
+import 'features/about.dart';
 import 'features/brand.dart';
 import 'features/discover.dart';
 import 'features/library.dart';
@@ -19,6 +22,8 @@ class MainApp extends StatefulWidget {
 
 class _MainAppState extends State<MainApp> {
   late Future<Json> startup = start();
+  late final release = AppRelease(widget.bridge);
+  bool checkedRelease = false;
   Json? initialized, pendingUser;
   Library? library;
   bool loggingOut = false;
@@ -28,6 +33,10 @@ class _MainAppState extends State<MainApp> {
     final bridge = widget.bridge;
     final info = await bridge.init();
     initialized = info;
+    if (mounted && !checkedRelease) {
+      checkedRelease = true;
+      unawaited(release.check());
+    }
     if (info['hasUsers'] != true) return info;
     if (pendingUser == null) {
       final restored = await bridge.restoreSession();
@@ -125,6 +134,7 @@ class _MainAppState extends State<MainApp> {
   @override
   void dispose() {
     library?.dispose();
+    release.dispose();
     super.dispose();
   }
 
@@ -189,15 +199,16 @@ class _MainAppState extends State<MainApp> {
                   );
                 },
               )
-            : _Home(active, logout, widget.settingsExtras),
+            : _Home(active, logout, widget.settingsExtras, release),
       );
     },
   );
 }
 
 class _Home extends StatefulWidget {
-  const _Home(this.library, this.logout, this.extras);
+  const _Home(this.library, this.logout, this.extras, this.release);
   final Library library;
+  final AppRelease release;
   final Future<void> Function() logout;
   final Widget Function(Library)? extras;
   @override
@@ -213,10 +224,50 @@ class _HomeState extends State<_Home> {
       children: [
         Discover(widget.library),
         Shelf(widget.library),
-        Settings(widget.library, widget.logout, widget.extras),
+        Settings(widget.library, widget.logout, widget.extras, widget.release),
       ],
     ),
-    bottomNavigationBar: NavigationBar(
+    bottomNavigationBar: ListenableBuilder(
+      listenable: widget.release,
+      child: _navigation(),
+      builder: (context, navigation) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.release.showNotice)
+            MaterialBanner(
+              content: Text('Playlet ${widget.release.latest!['version']} 已发布'),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    widget.release.dismiss();
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => AboutPlaylet(widget.release),
+                      ),
+                    );
+                  },
+                  child: const Text('查看更新'),
+                ),
+                TextButton(
+                  onPressed: widget.release.dismiss,
+                  child: const Text('稍后'),
+                ),
+              ],
+            ),
+          navigation!,
+        ],
+      ),
+    ),
+  );
+
+  Widget _navigation() => DecoratedBox(
+    decoration: BoxDecoration(
+      border: Border(
+        top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
+    ),
+    child: NavigationBar(
       selectedIndex: tab,
       onDestinationSelected: (n) => setState(() => tab = n),
       destinations: const [

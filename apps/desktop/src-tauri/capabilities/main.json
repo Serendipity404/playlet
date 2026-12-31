@@ -3,5 +3,9 @@
   "identifier": "main",
   "description": "Only the local Playlet main window may use the native core.",
   "windows": ["main"],
-  "permissions": ["allow-core-request", "allow-open-hongguo"]
+  "permissions": [
+    "allow-core-request", "allow-open-hongguo", "allow-open-project-page",
+    "allow-source-verify-open", "allow-source-verify-capture", "allow-source-verify-close",
+    "core:app:allow-version"
+  ]
 }

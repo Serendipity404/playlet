@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { call, CoreError } from './core'
+import { call, CoreError, sessionToken } from './core'
 
 export const VERIFY_URL = 'https://supjav.com/zh/'
 
@@ -24,7 +24,7 @@ export interface CapturedSession {
 }
 
 export function openVerificationWindow() {
-  return invoke<void>('source_verify_open')
+  return invoke<void>('source_verify_open', { session: sessionToken() })
 }
 
 export function captureVerification() {

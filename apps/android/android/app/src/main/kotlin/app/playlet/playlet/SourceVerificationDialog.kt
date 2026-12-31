@@ -1,9 +1,10 @@
 package app.playlet.playlet
 
-import android.app.Activity
-import android.content.Intent
+import android.app.Dialog
+import android.content.Context
 import android.os.Bundle
 import android.view.ViewGroup
+import android.view.Window
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -13,15 +14,19 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 
-class SourceVerificationActivity : Activity() {
-    private lateinit var webView: WebView
-    private lateinit var targetUrl: String
+class SourceVerificationDialog(
+    context: Context,
+    private val targetUrl: String,
+) : Dialog(context, android.R.style.Theme_Material_NoActionBar) {
+    private var webView: WebView? = null
+    var session: Map<String, String>? = null
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        targetUrl = intent.getStringExtra("url") ?: "https://supjav.com/zh/"
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
         val root =
-            LinearLayout(this).apply {
+            LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams =
                     ViewGroup.LayoutParams(
@@ -30,37 +35,44 @@ class SourceVerificationActivity : Activity() {
                     )
             }
         val notice =
-            TextView(this).apply {
-                text = "完成 SupJav 官网人机验证后，点右侧“我已完成验证”"
+            TextView(context).apply {
+                text = "在官网完成验证后，点“我已完成验证”"
                 setPadding(28, 20, 28, 20)
                 textSize = 15f
             }
         val done =
-            Button(this).apply {
+            Button(context).apply {
                 text = "我已完成验证"
                 setOnClickListener { finishWithCookies() }
             }
+        val cancel =
+            Button(context).apply {
+                text = "取消"
+                setOnClickListener { dismiss() }
+            }
         val bar =
-            LinearLayout(this).apply {
+            LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 addView(notice, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(done)
+                addView(cancel)
             }
-        webView =
-            WebView(this).apply {
+        val browser =
+            WebView(context).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.cacheMode = WebSettings.LOAD_DEFAULT
-                settings.mediaPlaybackRequiresUserGesture = false
                 webViewClient = WebViewClient()
             }
+        webView = browser
         val cookies = CookieManager.getInstance()
         cookies.setAcceptCookie(true)
-        cookies.setAcceptThirdPartyCookies(webView, true)
+        cookies.setAcceptThirdPartyCookies(browser, true)
         root.addView(bar)
-        root.addView(webView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(browser, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
-        webView.loadUrl(targetUrl)
+        window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        browser.loadUrl(targetUrl)
     }
 
     private fun finishWithCookies() {
@@ -77,21 +89,23 @@ class SourceVerificationActivity : Activity() {
         }
         val cookie = merged.values.joinToString("; ")
         if (cookie.isEmpty()) {
-            Toast.makeText(this, "尚未取得验证 Cookie，请先等待官网验证完成", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "尚未取得验证 Cookie，请先等待官网验证完成", Toast.LENGTH_LONG).show()
             return
         }
-        val result =
-            Intent()
-                .putExtra("cookie", cookie)
-                .putExtra("userAgent", webView.settings.userAgentString ?: "")
-                .putExtra("url", targetUrl)
-        setResult(RESULT_OK, result)
-        finish()
+        session =
+            mapOf(
+                "cookie" to cookie,
+                "userAgent" to (webView?.settings?.userAgentString ?: ""),
+                "url" to targetUrl,
+            )
+        dismiss()
     }
 
-    override fun onDestroy() {
-        webView.stopLoading()
-        webView.destroy()
-        super.onDestroy()
+    fun dispose() {
+        val browser = webView ?: return
+        webView = null
+        browser.stopLoading()
+        (browser.parent as? ViewGroup)?.removeView(browser)
+        browser.destroy()
     }
 }

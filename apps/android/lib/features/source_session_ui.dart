@@ -141,7 +141,7 @@ class _SourceVerificationDialogState extends State<_SourceVerificationDialog> {
           const SizedBox(height: 10),
           const Text(
             'SupJav 官网要求完成 Cloudflare 人机验证。请在应用内打开的官网页面完成验证，'
-            '看到视频列表后返回这里点“我已完成验证”。Cookie 只保存在本机，不会上传或同步。',
+            '在官网看到视频列表后，点页面上的“我已完成验证”。Cookie 只保存在本机，不会上传或同步。',
           ),
           const SizedBox(height: 8),
           const Text(

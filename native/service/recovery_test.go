@@ -25,8 +25,8 @@ func TestRestoreLocalSession(t *testing.T) {
 	if active == session || resumed["credential"] != nil || objectMap(resumed["user"])["name"] != "admin" {
 		t.Fatal("unexpected restored session")
 	}
-	if status := invoke(t, active, Params{"action": "adultStatus"}); status["unlocked"] != false {
-		t.Fatal("restored an adult unlock")
+	if status := invoke(t, active, Params{"action": "adultStatus"}); status["unlocked"] != (info["channel"] == "personal") {
+		t.Fatal("restored adult status mismatch")
 	}
 	invoke(t, active, Params{"action": "library"})
 	logout := invoke(t, active, Params{"action": "logout", "remember": true})

@@ -85,6 +85,10 @@ func TestSessionAdultAccessAndLibrary(t *testing.T) {
 	}
 	install := Params{"action": "installModule", "token": preview["token"]}
 	rejectedWith(t, other, install)
+	invoke(t, owner, Params{"action": "adultLock"})
+	rejectedWith(t, owner, install)
+	invoke(t, owner, Params{"action": "adultUnlock", "pin": "1234", "confirm18": true})
+	preview = invoke(t, owner, Params{"action": "prepareModule", "zip": zipData})
 	invoke(t, owner, Params{"action": "installModule", "token": preview["token"]})
 	rejectedWith(t, owner, install)
 	exported := invoke(t, owner, Params{"action": "exportModule", "source": "sample"})

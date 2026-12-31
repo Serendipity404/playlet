@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -86,9 +85,18 @@ ThemeData cinema(bool light) {
         borderSide: BorderSide(color: colors.outlineVariant),
       ),
     ),
+    tabBarTheme: TabBarThemeData(
+      labelStyle: const TextStyle(fontWeight: FontWeight.w700),
+      indicatorSize: TabBarIndicatorSize.label,
+      dividerColor: colors.outlineVariant,
+    ),
+    listTileTheme: const ListTileThemeData(
+      minTileHeight: 52,
+      horizontalTitleGap: 12,
+    ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: colors.surfaceContainerLow,
-      height: 66,
+      height: 62,
       elevation: 0,
       indicatorShape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
@@ -113,6 +121,26 @@ void feedbackMessage(BuildContext context, Object message) {
     );
 }
 
+class SectionHeading extends StatelessWidget {
+  const SectionHeading(this.label, {super.key});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
+    child: Semantics(
+      header: true,
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    ),
+  );
+}
+
 class Notice extends StatelessWidget {
   const Notice(
     this.message, {
@@ -126,21 +154,26 @@ class Notice extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     liveRegion: true,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, color: Theme.of(context).colorScheme.onSurfaceVariant),
-          const SizedBox(height: 10),
-          Text('$message', textAlign: TextAlign.center),
-          if (retry != null)
-            TextButton.icon(
-              onPressed: retry,
-              icon: const Icon(Icons.refresh),
-              label: const Text('重试'),
-            ),
-        ],
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: Theme.of(context).colorScheme.onSurfaceVariant),
+              const SizedBox(height: 10),
+              Text('$message', textAlign: TextAlign.center),
+              if (retry != null)
+                TextButton.icon(
+                  onPressed: retry,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('重试'),
+                ),
+            ],
+          ),
+        ),
       ),
     ),
   );
@@ -172,9 +205,15 @@ class Brand extends StatelessWidget {
 }
 
 class Cover extends StatefulWidget {
-  const Cover(this.bridge, this.drama, {super.key});
+  const Cover(
+    this.bridge,
+    this.drama, {
+    this.refreshHistory = false,
+    super.key,
+  });
   final Core bridge;
   final Json drama;
+  final bool refreshHistory;
   @override
   State<Cover> createState() => _CoverState();
 }
@@ -182,16 +221,22 @@ class Cover extends StatefulWidget {
 class _CoverState extends State<Cover> {
   late Future<Uint8List?> image = load();
   Future<Uint8List?> load() async {
-    if ((widget.drama['cover'] ?? '') == '') return null;
-    final data = await widget.bridge.call('cover', {'drama': widget.drama});
-    return base64Decode(data['bytes']);
+    if (widget.drama['source'] == 'playlet' ||
+        (widget.drama['cover'] ?? '') == '') {
+      return null;
+    }
+    return widget.bridge.cover(
+      widget.drama,
+      refreshHistory: widget.refreshHistory,
+    );
   }
 
   @override
   void didUpdateWidget(Cover oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.drama['id'] != widget.drama['id'] ||
-        oldWidget.drama['cover'] != widget.drama['cover']) {
+        oldWidget.drama['cover'] != widget.drama['cover'] ||
+        oldWidget.refreshHistory != widget.refreshHistory) {
       // Keep the new request lazy for the bundled short film.
       image = widget.drama['source'] == 'playlet' ? Future.value() : load();
     }
@@ -211,17 +256,27 @@ class _CoverState extends State<Cover> {
         ),
       ),
     );
+    final unavailable = ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainer,
+      child: Center(
+        child: Text('封面不可用', style: Theme.of(context).textTheme.labelSmall),
+      ),
+    );
     return FutureBuilder<Uint8List?>(
       future: image,
-      builder: (context, snapshot) =>
-          snapshot.connectionState == ConnectionState.done && snapshot.hasData
-          ? Image.memory(
-              snapshot.data!,
-              fit: BoxFit.cover,
-              cacheWidth: 480,
-              errorBuilder: (_, _, _) => empty,
-            )
-          : empty,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) return empty;
+        if (snapshot.hasError) return unavailable;
+        final bytes = snapshot.data;
+        if (bytes == null) return empty;
+        if (bytes.isEmpty) return unavailable;
+        return Image.memory(
+          bytes,
+          fit: BoxFit.cover,
+          cacheWidth: 480,
+          errorBuilder: (_, _, _) => unavailable,
+        );
+      },
     );
   }
 }

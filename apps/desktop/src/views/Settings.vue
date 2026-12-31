@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Check, Clapperboard, HardDrive, RefreshCw, Trash2, Users } from 'lucide-vue-next'
-import { call, channelLabel, isFamily } from '../services/core'
+import { call, isFamily } from '../services/core'
 import { preference } from '../services/library'
+import { defaultVolume, defaultVolumeKey, restrictedVolumeKey } from '../services/playback'
 import { formatBytes, type Entry, type Source, type User } from '../services/media'
 import { message, useRequest } from '../services/request'
+import AboutPlaylet from '../components/AboutPlaylet.vue'
 import LoadState from '../components/LoadState.vue'
 import Pairing from '../components/Pairing.vue'
 import AdultPanel from '../components/AdultPanel.vue'
@@ -40,14 +42,26 @@ const playbackSpeed = computed(() => {
   const value = preference(props.entries ?? [], 'speed')
   return typeof value === 'number' && speedOptions.includes(value) ? value : 1
 })
-async function savePlayback(key: 'quality' | 'speed', value: number) {
+const volumeLabel = isFamily ? '默认音量' : '常规站源默认音量'
+const savedVolume = computed(() => defaultVolume(props.entries ?? []))
+const savedRestrictedVolume = computed(() => defaultVolume(props.entries ?? [], true))
+const playbackVolume = ref(savedVolume.value)
+const restrictedVolume = ref(savedRestrictedVolume.value)
+watch(savedVolume, value => { playbackVolume.value = value })
+watch(savedRestrictedVolume, value => { restrictedVolume.value = value })
+
+async function savePlayback(key: 'quality' | 'speed' | typeof defaultVolumeKey | typeof restrictedVolumeKey, value: number) {
   if (playbackSaving.value) return
   playbackSaving.value = true
   playbackError.value = ''
   try {
     await call<boolean>('save', { kind: 'preference', key, value: { value } })
     emit('refresh')
-  } catch (cause) { playbackError.value = message(cause) }
+  } catch (cause) {
+    if (key === defaultVolumeKey) playbackVolume.value = savedVolume.value
+    if (key === restrictedVolumeKey) restrictedVolume.value = savedRestrictedVolume.value
+    playbackError.value = message(cause)
+  }
   finally { playbackSaving.value = false }
 }
 function loadUsers() {
@@ -92,12 +106,14 @@ async function clearCache() {
 </script>
 
 <template>
-  <div class="pl-heading"><h1>设置 <span class="pl-tag">{{ channelLabel }}</span></h1><button class="pl-link" @click="emit('refresh')"><RefreshCw />重新加载片库与偏好</button></div>
+  <div class="pl-heading pl-page-heading">
+    <h1>设置</h1>
+    <button class="pl-secondary" @click="emit('refresh')"><RefreshCw aria-hidden="true" />重新加载片库与偏好</button>
+  </div>
   <div class="settings">
-    <Pairing :name="user.name" @done="emit('refresh')" />
     <section>
-      <div class="pl-heading"><h2><Clapperboard />播放偏好</h2></div>
-      <div class="row">
+      <div class="pl-heading"><h2><Clapperboard aria-hidden="true" />播放偏好</h2></div>
+      <div class="preference-fields">
         <label>默认清晰度
           <select aria-label="默认清晰度" :value="playbackQuality" :disabled="playbackSaving" @change="savePlayback('quality', Number(($event.target as HTMLSelectElement).value))">
             <option v-for="option in qualityOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
@@ -108,15 +124,27 @@ async function clearCache() {
             <option v-for="speed in speedOptions" :key="speed" :value="speed">{{ speed }}×</option>
           </select>
         </label>
+        <label class="default-volume">
+          <span>{{ volumeLabel }} <output>{{ playbackVolume }}%</output></span>
+          <input v-model.number="playbackVolume" type="range" :aria-label="volumeLabel" min="0" max="100" step="1"
+            :disabled="playbackSaving" @change="savePlayback(defaultVolumeKey, playbackVolume)" />
+        </label>
+        <label v-if="!isFamily" class="default-volume">
+          <span>限制级站源默认音量 <output>{{ restrictedVolume }}%</output></span>
+          <input v-model.number="restrictedVolume" type="range" aria-label="限制级站源默认音量" min="0" max="100" step="1"
+            :disabled="playbackSaving" @change="savePlayback(restrictedVolumeKey, restrictedVolume)" />
+        </label>
       </div>
+      <p v-if="playbackSaving" role="status">正在保存播放偏好…</p>
       <p v-if="playbackError" class="pl-warning" role="alert">{{ playbackError }}</p>
     </section>
+    <Pairing :name="user.name" @done="emit('refresh')" />
     <AdultPanel v-if="!isFamily" :admin="user.admin" @changed="emit('refresh')" />
     <ProxyPanel v-if="user.admin" :sources="sources" />
     <template v-if="user.admin">
       <section>
-        <div class="pl-heading"><h2><HardDrive />本机存储</h2><button class="pl-icon" title="刷新存储" :disabled="storage.loading.value || clearing" @click="loadStorage"><RefreshCw /></button></div>
-        <LoadState :loading="storage.loading.value" :error="storage.error.value" @retry="loadStorage">
+        <div class="pl-heading"><h2><HardDrive aria-hidden="true" />本机存储</h2><button class="pl-icon" title="刷新存储" aria-label="刷新存储" :disabled="storage.loading.value || clearing" @click="loadStorage"><RefreshCw aria-hidden="true" /></button></div>
+        <LoadState :loading="storage.loading.value" loading-text="正在读取存储信息…" :error="storage.error.value" @retry="loadStorage">
           <div v-if="storage.data.value" class="row">
             <div>缓存 <strong>{{ formatBytes(storage.data.value.cacheBytes) }}</strong> · 剩余空间 <strong>{{ formatBytes(storage.data.value.freeBytes) }}</strong></div>
             <button v-if="!confirmClear" class="pl-secondary" @click="confirmClear = true; cleared = false"><Trash2 />清理缓存</button>
@@ -131,9 +159,10 @@ async function clearCache() {
         <p v-if="storageError" class="pl-warning" role="alert">{{ storageError }}</p>
       </section>
       <section>
-        <div class="pl-heading"><h2><Users />本地账号权限</h2><button class="pl-icon" title="刷新账号" :disabled="users.loading.value || !!draft" @click="loadUsers"><RefreshCw /></button></div>
+        <div class="pl-heading"><h2><Users aria-hidden="true" />本地账号权限</h2><button class="pl-icon" title="刷新账号" aria-label="刷新账号" :disabled="users.loading.value || !!draft" @click="loadUsers"><RefreshCw aria-hidden="true" /></button></div>
         <p v-if="notice" role="status">{{ notice }}</p>
-        <LoadState :loading="users.loading.value" :error="users.error.value" @retry="loadUsers">
+        <LoadState :loading="users.loading.value" loading-text="正在读取本地账号…" :error="users.error.value"
+          :empty="users.data.value && !users.data.value.items.length ? '暂无本地账号。' : ''" @retry="loadUsers">
           <article v-for="item in users.data.value?.items" :key="item.id">
             <div class="row">
               <strong>{{ item.name }}{{ user.id === item.id ? '（我）' : '' }}</strong>
@@ -164,13 +193,19 @@ async function clearCache() {
         </LoadState>
       </section>
     </template>
+    <AboutPlaylet />
   </div>
 </template>
 
 <style scoped>
-.settings { max-width:920px; display:grid; gap:12px; grid-template-columns:minmax(0,1fr) }
-.settings > section { border:1px solid var(--line); border-radius:10px; background:var(--panel); padding:clamp(14px,2.5vw,24px); overflow-wrap:anywhere }
+.settings { max-width:920px; display:grid; gap:14px; grid-template-columns:minmax(0,1fr) }
+.settings > section { border:1px solid var(--line); border-radius:12px; background:var(--panel); padding:clamp(14px,2.5vw,24px); overflow-wrap:anywhere }
 h2,.row,label { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+.preference-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),250px)); gap:12px 18px }
+.preference-fields label { display:grid; gap:6px; color:var(--muted) }
+.default-volume span { display:flex; align-items:center; justify-content:space-between }
+.default-volume input { width:100%; min-height:40px; margin:0; accent-color:var(--accent) }
+select { min-width:0; max-width:100%; min-height:40px; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg) }
 h2 { font-size:1.28rem }
 h3 { font-size:1rem; margin:18px 0 10px }
 .row > button:last-child:not(.pl-primary) { margin-left:auto }
@@ -180,4 +215,8 @@ span,p { color:var(--muted) }
 fieldset { min-width:0; border:0; margin:16px 0 0; padding:16px; background:var(--bg); border-radius:12px }
 label { gap:6px; cursor:pointer }
 .actions { margin-top:16px; justify-content:flex-end }
+@media(max-width:560px) {
+  .row > button:last-child:not(.pl-primary) { margin-left:0 }
+  .preference-fields { grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)) }
+}
 </style>

@@ -59,22 +59,23 @@ class DanmakuLoader {
 /// Small sample errors change the rate briefly so position remains continuous.
 class DanmakuClock {
   double _sample = 0, _anchor = 0, _sampleTime = 0, _speed = 0, _rate = 0;
-  static const _lookAhead = 250.0;
+  static const _correctionMs = 600.0;
+  static const _staleMs = 1500.0;
 
   double position(double now) =>
-      _anchor + (now - _sampleTime).clamp(0, _lookAhead) * _rate;
+      _anchor + (now - _sampleTime).clamp(0, _staleMs) * _rate;
 
   void update(double sample, double now, double speed, {bool reset = false}) {
     if (!reset && sample == _sample && speed == _speed) return;
     final estimate = position(now);
     final delta = sample - estimate;
-    final discontinuity = delta.abs() > _lookAhead * speed.clamp(1, 4);
-    _anchor = reset || speed == 0 || _speed == 0 || discontinuity
+    final discontinuity = delta.abs() > _staleMs * speed.clamp(.5, 4);
+    _anchor = reset || speed == 0 || speed != _speed || discontinuity
         ? sample
         : estimate;
-    _rate = (speed + (sample - _anchor) / _lookAhead).clamp(
-      speed * .65,
-      speed * 1.35,
+    _rate = (speed + (sample - _anchor) / _correctionMs).clamp(
+      speed * .8,
+      speed * 1.2,
     );
     _sampleTime = now;
     _sample = sample;
@@ -266,6 +267,7 @@ class _DanmakuPainter extends CustomPainter {
   ) : super(repaint: position);
 
   static const _lifetime = 5500;
+  static const _textCacheLimit = 24;
   final List<_Comment> comments;
   final ValueNotifier<double> position;
   final double fontSize;
@@ -321,11 +323,7 @@ class _DanmakuPainter extends CustomPainter {
     final now = position.value;
     final start = _after(now - _lifetime);
     final end = _after(now);
-    _text.removeWhere((index, painter) {
-      if (index >= start && index < end) return false;
-      painter.dispose();
-      return true;
-    });
+    if (start == end) return;
     canvas.save();
     canvas.clipRect(Offset.zero & box);
     for (var index = start; index < end; index++) {
@@ -355,6 +353,9 @@ class _DanmakuPainter extends CustomPainter {
           textDirection: direction,
         )..layout(maxWidth: box.width * .9),
       );
+      if (_text.length > _textCacheLimit) {
+        _text.remove(_text.keys.first)?.dispose();
+      }
       final fraction = (now - entry.comment.time) / _lifetime;
       final x = reducedMotion
           ? (box.width - painter.width) / 2

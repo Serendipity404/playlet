@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -207,9 +208,12 @@ func (a *application) adultRequest(action string, p Params, user store.User) str
 	default:
 		return result(nil, denied)
 	}
-	a.eng.SetAdultUnlocked(true)
-	a.db.SetAdultAccess(session, true)
-	return result(a.adultStatus(true), nil)
+	active, err := a.db.SetAdultAccess(session, true)
+	if err != nil {
+		return result(nil, err)
+	}
+	a.eng.SetAdultUnlocked(active)
+	return result(a.adultStatus(active), nil)
 }
 
 func (a *application) visible(user store.User) (Params, error) {
@@ -356,7 +360,7 @@ func (a *application) catalogPayload(ctx context.Context, user store.User, force
 			"id": ev.ID, "name": ev.Name, "version": ev.Version, "description": ev.Description,
 			"adult": ev.Adult, "repo": ev.RepositoryID, "repositoryId": ev.RepositoryID,
 			"repositoryName": ev.RepositoryName, "origin": origin, "path": ev.Path,
-			"sha256": ev.SHA256, "changelog": ev.Changelog, "updatedAt": ev.UpdatedAt,
+			"sha256": ev.SHA256, "manifestSha256": ev.ManifestSHA256, "changelog": ev.Changelog, "updatedAt": ev.UpdatedAt,
 			"minAppVersion": ev.MinAppVersion, "apiVersion": ev.APIVersion,
 			"continuousFeed": ev.ContinuousFeed, "capabilities": ev.Capabilities,
 			"hosts": ev.Hosts, "installed": ev.Installed, "installedVersion": ev.InstalledVersion,
@@ -511,6 +515,9 @@ func (a *application) manage(action string, p Params, user store.User) string {
 			return fail("请重新预览此安装包")
 		}
 		delete(a.previews, token)
+		if preview.adult && !user.Adult {
+			return result(nil, denied)
+		}
 		if preview.kind == "zip" {
 			if a.channel == "family" {
 				return result(nil, denied)
@@ -521,7 +528,7 @@ func (a *application) manage(action string, p Params, user store.User) string {
 			}
 			return result(Params{"source": view.ID, "modules": a.modulesList(user), "sources": a.visibleStoreSources(user)}, nil)
 		}
-		view, err := a.eng.Sources().Install(ctx, preview.repo, preview.id)
+		view, err := a.eng.Sources().InstallConfirmed(ctx, preview.repo, preview.id, preview.catalog)
 		if err != nil {
 			return result(nil, err)
 		}
@@ -545,6 +552,21 @@ func (a *application) manage(action string, p Params, user store.User) string {
 		return result(Params{"source": src, "name": info.Name, "version": info.Version, "filename": filename, "zip": base64.StdEncoding.EncodeToString(data)}, nil)
 	case "enableModule", "disableModule":
 		enabled := action == "enableModule"
+		if repoID := text(p, "repositoryId"); enabled && repoID != "" {
+			if repoID == source.OfficialAdultRepoID && !user.Adult {
+				return result(nil, denied)
+			}
+			current, ok := a.installedModule(src, user)
+			if !ok || current.Version != text(p, "version") || current.Adult != (p["adult"] == true) ||
+				(current.Origin != repoID && !(current.Origin == "bundled" && repoID == source.OfficialRepoID)) {
+				return fail("已安装站源已变化，请重新预览")
+			}
+			if !slices.ContainsFunc(a.eng.Sources().Repositories(), func(repo source.RepositoryView) bool {
+				return repo.ID == repoID && repo.Enabled
+			}) {
+				return fail("站源仓库已停用或移除")
+			}
+		}
 		if err := a.eng.Sources().SetEnabled(src, enabled); err != nil {
 			return result(nil, err)
 		}
@@ -592,7 +614,7 @@ func (a *application) prepareModule(ctx context.Context, p Params, user store.Us
 		if prev, ok := a.installedModule(text(info, "id"), user); ok {
 			info["previous"] = prev.Version
 		}
-		token, err := a.pinPreview(pinnedPreview{owner: text(p, "session"), kind: "zip", data: data, expires: now.Add(15 * time.Minute)})
+		token, err := a.pinPreview(pinnedPreview{owner: text(p, "session"), kind: "zip", data: data, adult: info["adult"] == true, expires: now.Add(15 * time.Minute)})
 		if err != nil {
 			return nil, err
 		}
@@ -630,7 +652,7 @@ func (a *application) prepareModule(ctx context.Context, p Params, user store.Us
 	if info.Manifest.Adult && !user.Adult {
 		return nil, denied
 	}
-	token, err := a.pinPreview(pinnedPreview{owner: text(p, "session"), kind: "catalog", repo: repoID, id: id, expires: now.Add(15 * time.Minute)})
+	token, err := a.pinPreview(pinnedPreview{owner: text(p, "session"), kind: "catalog", repo: repoID, id: id, adult: info.Manifest.Adult || repoID == source.OfficialAdultRepoID, catalog: info, expires: now.Add(15 * time.Minute)})
 	if err != nil {
 		return nil, err
 	}
@@ -638,7 +660,7 @@ func (a *application) prepareModule(ctx context.Context, p Params, user store.Us
 		"id": info.Manifest.ID, "name": info.Manifest.Name, "version": info.Manifest.Version,
 		"description": info.Manifest.Description, "adult": info.Manifest.Adult,
 		"continuousFeed": info.Manifest.ContinuousFeed, "capabilities": info.Manifest.Capabilities,
-		"hosts": info.Manifest.Hosts, "sha256": info.SHA256, "origin": moduleOrigin(info.Origin), "repositoryName": info.RepositoryName,
+		"hosts": info.Manifest.Hosts, "sha256": info.SHA256, "manifestSha256": info.ManifestDigest, "origin": moduleOrigin(info.Origin), "repositoryName": info.RepositoryName,
 		"repositoryId": repoID, "changelog": info.Changelog, "token": token,
 	}
 	if prev, ok := a.installedModule(id, user); ok {

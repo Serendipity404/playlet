@@ -54,12 +54,16 @@ class SourceSessionVerifier {
     String userAgent = '',
     int expiresAt = 0,
   }) async {
-    return await core.call('sourceSessionSave', {
+    final status = await core.call('sourceSessionSave', {
       'source': source,
       'cookie': cookie,
       'userAgent': userAgent,
       'expiresAt': expiresAt,
     }) as Json;
+    if (status['verified'] != true) {
+      throw CoreError('验证会话未保存，请重新完成验证', 'challenge_required');
+    }
+    return status;
   }
 
   static Future<Json> status(Core core, String source) async {

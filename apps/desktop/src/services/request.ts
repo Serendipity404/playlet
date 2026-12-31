@@ -34,7 +34,10 @@ export function useRequest<T>() {
     }
     try {
       const result = await call<T>(action, readId ? { ...params, readId } : params)
-      if (generation === current) return data.value = result
+      if (generation === current) {
+        data.value = result
+        return result
+      }
     } catch (cause) {
       if (generation === current) {
         error.value = message(cause)

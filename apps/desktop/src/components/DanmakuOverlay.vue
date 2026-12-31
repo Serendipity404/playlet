@@ -1,21 +1,27 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { assignCommentRows, lifetime, visibleComments, type Comment, type danmakuLoader } from '../services/playback'
+import { assignCommentRows, DanmakuClock, lifetime, visibleComments, type Comment, type danmakuLoader } from '../services/playback'
 import { message } from '../services/request'
 
 const props = defineProps<{
   session: string; duration: number; video: HTMLVideoElement; enabled: boolean;
-  load: ReturnType<typeof danmakuLoader>; size: number; opacity: number;
+  load: ReturnType<typeof danmakuLoader>; size: number; opacity: number; locked?: boolean;
 }>()
+interface CommentNode { span: HTMLSpanElement; width: number }
+const maxCachedWidths = 256
 const overlay = ref<HTMLElement>()
 const error = ref('')
 let all: Comment[] = []
 let scheduled: ReturnType<typeof assignCommentRows> = []
-const shown = new Map<Comment & { row: number }, { span: HTMLSpanElement; width: number }>()
+const clock = new DanmakuClock()
+const shown = new Map<Comment & { row: number }, CommentNode>()
+const textWidths = new Map<string, number>()
+let waiting = false
 let width = 0
 let lastTime = -1
 let frame: number | undefined
 let sizeObserver: ResizeObserver | undefined
+let reducedMotion: MediaQueryList | undefined
 let disposed = false
 let requested = false
 const active = () => props.enabled && props.opacity > 0
@@ -47,6 +53,7 @@ function layout() {
   width = layer.clientWidth
   const rows = Math.max(1, Math.min(6, Math.floor(layer.clientHeight / rowHeight)))
   scheduled = assignCommentRows(all, rows)
+  textWidths.clear()
   clear()
   schedule()
 }
@@ -62,8 +69,13 @@ function draw() {
   const layer = overlay.value
   const video = props.video
   if (!active() || !layer || !width || !scheduled.length || document.hidden) return
-  const time = video.currentTime * 1000
-  if (Number.isFinite(time) && time !== lastTime) {
+  const sample = video.currentTime * 1000
+  if (!Number.isFinite(sample)) return
+  const running = !waiting && !video.paused && !video.ended && !video.seeking
+    && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA
+  const rate = running ? Math.max(0, video.playbackRate) : 0
+  const time = clock.position(sample, performance.now(), rate)
+  if (time !== lastTime) {
     const visible = visibleComments(scheduled, time)
     for (const [item, node] of shown) {
       if (!visible.includes(item)) {
@@ -71,22 +83,39 @@ function draw() {
         shown.delete(item)
       }
     }
+    const entering: Array<{ text: string; node: CommentNode }> = []
     for (const item of visible) {
-      let node = shown.get(item)
-      if (!node) {
-        const span = document.createElement('span')
-        span.textContent = item.text
-        span.style.top = `${item.row * props.size * 1.5}px`
-        layer.append(span)
-        node = { span, width: span.offsetWidth }
-        shown.set(item, node)
+      if (shown.has(item)) continue
+      const span = document.createElement('span')
+      span.textContent = item.text
+      span.style.top = `${item.row * props.size * 1.5}px`
+      const node = { span, width: 0 }
+      entering.push({ text: item.text, node })
+      shown.set(item, node)
+    }
+    if (entering.length) {
+      layer.append(...entering.map(({ node }) => node.span))
+      for (const { text, node } of entering) {
+        const measured = textWidths.get(text)
+        if (measured !== undefined) {
+          node.width = measured
+          continue
+        }
+        node.width = node.span.offsetWidth
+        if (textWidths.size === maxCachedWidths) {
+          const oldest = textWidths.keys().next()
+          if (!oldest.done) textWidths.delete(oldest.value)
+        }
+        textWidths.set(text, node.width)
       }
+    }
+    for (const [item, node] of shown) {
       const fraction = (time - item.timeMs) / lifetime
       node.span.style.transform = `translate3d(${width - fraction * (width + node.width)}px, 0, 0)`
     }
     lastTime = time
   }
-  if (!video.paused && !video.ended && !video.seeking && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) schedule()
+  if (rate > 0) schedule()
 }
 
 function stop() {
@@ -95,11 +124,13 @@ function stop() {
 }
 
 function visibility() {
+  clock.reset()
   if (document.hidden) stop()
   else schedule()
 }
 
 watch([() => props.enabled, () => props.opacity > 0], () => {
+  clock.reset()
   if (active()) {
     void update()
     layout()
@@ -110,16 +141,27 @@ watch([() => props.enabled, () => props.opacity > 0], () => {
 }, { flush: 'post' })
 watch(() => props.size, layout, { flush: 'post' })
 watch(() => props.video, (video, _, cleanup) => {
+  waiting = false
+  clock.reset()
   const subscription = new AbortController()
-  for (const event of ['loadedmetadata', 'timeupdate', 'playing', 'pause', 'waiting', 'seeking', 'seeked', 'ratechange', 'ended']) {
-    video.addEventListener(event, schedule, { signal: subscription.signal })
+  function sync(event: Event) {
+    if (event.type === 'waiting') waiting = true
+    if (event.type === 'playing' || event.type === 'emptied') waiting = false
+    if (event.type !== 'timeupdate') clock.reset()
+    schedule()
+  }
+  for (const event of ['loadedmetadata', 'timeupdate', 'playing', 'pause', 'waiting', 'seeking', 'seeked', 'ratechange', 'ended', 'emptied']) {
+    video.addEventListener(event, sync, { signal: subscription.signal })
   }
   cleanup(() => subscription.abort())
+  schedule()
 }, { immediate: true })
 
 onMounted(() => {
   sizeObserver = new ResizeObserver(layout)
   if (overlay.value) sizeObserver.observe(overlay.value)
+  reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  reducedMotion.addEventListener('change', layout)
   document.addEventListener('visibilitychange', visibility)
   void update()
 })
@@ -127,13 +169,14 @@ onBeforeUnmount(() => {
   disposed = true
   stop()
   sizeObserver?.disconnect()
+  reducedMotion?.removeEventListener('change', layout)
   document.removeEventListener('visibilitychange', visibility)
 })
 </script>
 
 <template>
   <div v-show="active()" ref="overlay" class="overlay" aria-hidden="true" :style="{ fontSize: `${size}px`, opacity }" />
-  <button v-if="active() && error" class="retry" @click="update(true)">弹幕加载失败 · {{ error }} · 重试</button>
+  <button v-if="active() && error && !locked" class="retry" @click="update(true)">弹幕加载失败 · {{ error }} · 重试</button>
 </template>
 
 <style scoped>

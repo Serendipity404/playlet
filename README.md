@@ -6,20 +6,20 @@
 
 ## 版本与下载
 
-已发布的版本可在 [GitHub Releases](https://github.com/Serendipity404/playlet/releases/latest) 下载。1.0.6 的本地安装包位于 `release/v1.0.6/`，包含两个构建通道和三个平台。
+已发布的版本可在 [GitHub Releases](https://github.com/Serendipity404/playlet/releases/latest) 下载。1.0.7 包含两个构建通道和三个平台。
 
 | 文件 | 平台 | 通道 |
 | --- | --- | --- |
-| `Playlet-1.0.6-android-arm64-x64.apk` | Android 7.0+（arm64-v8a / x86_64） | 个人版 |
-| `Playlet-1.0.6-windows-x64-setup.exe` | Windows 10/11 x64（需要 WebView2 Runtime，未签名） | 个人版 |
-| `Playlet-1.0.6-linux-amd64.deb` | Debian/Ubuntu x64 | 个人版 |
-| `Playlet-1.0.6-family-android-arm64-x64.apk` | Android 7.0+ | 家庭版 |
-| `Playlet-1.0.6-family-windows-x64-setup.exe` | Windows 10/11 x64 | 家庭版 |
-| `Playlet-1.0.6-family-linux-amd64.deb` | Debian/Ubuntu x64 | 家庭版 |
+| `Playlet-1.0.7-android-arm64-x64.apk` | Android 7.0+（arm64-v8a / x86_64） | 个人版 |
+| `Playlet-1.0.7-windows-x64-setup.exe` | Windows 10/11 x64（需要 WebView2 Runtime，未签名） | 个人版 |
+| `Playlet-1.0.7-linux-amd64.deb` | Debian/Ubuntu x64 | 个人版 |
+| `Playlet-1.0.7-family-android-arm64-x64.apk` | Android 7.0+（arm64-v8a / x86_64） | 家庭版 |
+| `Playlet-1.0.7-family-windows-x64-setup.exe` | Windows 10/11 x64（需要 WebView2 Runtime，未签名） | 家庭版 |
+| `Playlet-1.0.7-family-linux-amd64.deb` | Debian/Ubuntu x64 | 家庭版 |
 
-在安装包所在目录运行 `sha256sum -c SHA256SUMS` 校验文件。Linux 可用 `sudo apt install ./Playlet-1.0.6-linux-amd64.deb` 安装程序和所需的系统依赖。
+在安装包所在目录运行 `sha256sum -c SHA256SUMS` 校验文件。Linux 可用 `sudo apt install ./Playlet-1.0.7-linux-amd64.deb` 安装程序和所需的系统依赖。
 
-1.0.6 新增限制级站源 Jable 与 SupJav（限制级目录共 15 个），并在双端加入 SupJav 的站源验证会话：内嵌 WebView 完成官网人机验证或手动粘贴 Cookie/UA，保存后自动附加到该站源白名单请求并重试。红果短剧升级至 1.3.0，刷新换批更不容易重复，翻页会自动续页；旧 1.0.5 客户端的调用方式仍兼容。站源与平台验收见 [1.0.6 验证记录](docs/verification-1.0.6.md) 和 [站源实测表](https://github.com/Serendipity404/playlet-sources/blob/main/tests/availability.md)。
+1.0.7 更新双端播放界面，支持按站源类型保存默认音量和批量安装、更新、启用站源，并优化列表、封面与历史记录的加载。SupJav 通过站源管理更新至 1.0.1。仅提供网页线路的条目暂时无法原生播放。详见 [变更记录](CHANGELOG.md) 与 [验证记录](docs/source-playback-performance-verification.md)。
 
 ## 界面预览
 
@@ -39,7 +39,7 @@
 
 同一份源码通过 `-X playlet/service.Channel=<personal|family>` 编译成两个完全独立的应用：
 
-- **个人版 `personal`**：完整功能。默认内置并在线更新 6 个非限制级站源（Playlet 放映室 + guipian、hanxiaoquan、hongguo、ikanbot、sorani、taiquan）；在「站源管理」中需先设置并输入本地成人 PIN 解锁，解锁后可查看限制级目录，逐个核对、确认后安装 15 个限制级站源。限制级模块不会随包内置，退出/锁定后隐藏且当前账号无法调用。
+- **个人版 `personal`**：完整功能。默认内置并在线更新 6 个非限制级站源（Playlet 放映室 + guipian、hanxiaoquan、hongguo、ikanbot、sorani、taiquan）；在「站源管理」中需先设置并输入本地成人 PIN 解锁，解锁后可在批量预览中核对来源和权限，再确认安装或启用所选站源。限制级模块不会随包内置，退出/锁定后隐藏且当前账号无法调用。
 - **家庭版 `family`**：核心直接拒绝限制级站源的安装、启用和目录加载，隐藏限制级入口；同时禁用自定义 MacCMS 源、自定义站源仓库、ZIP 导入导出和站源账号登录，只接受官方公开目录的签名热更新，适合给家人或朋友安装。
 
 给家人朋友发**家庭版安装包**，自己装**个人版**即可，无需账号或服务器开关。两个通道使用不同的应用标识（Android `app.playlet.playlet.family` / 桌面 `app.playlet.desktop.family`），可以装在同一台设备上；家庭版使用独立名称与数据目录。
@@ -49,7 +49,7 @@
 站源仓库固定为 `https://raw.githubusercontent.com/Serendipity404/playlet-sources/main`，应用只信任内置 Ed25519 公钥签名（`Zb7jgKVUVnEd/UYwetSTBrUsDYVewV2L3G2zveuiMtc=`）的目录：
 
 - 公开目录：`catalogs/public.json`，6 个非限制级站源；内置快照保证首次离线可用。
-- 限制级目录：`catalogs/adult.json`，15 个站源；仅在个人版显示，按需逐个安装；目录与下载文件同样必须验签、核对 SHA-256。
+- 限制级目录：`catalogs/adult.json`，15 个站源；仅在个人版解锁后显示，支持批量预览和安装；目录与下载文件同样必须验签、核对 SHA-256。
 - 在「站源管理」中点击刷新/检查更新即可获取新版目录与模块，无需重装应用；已安装模块也可导入、导出 ZIP 或从本地 ZIP 安装。清单、回调和宿主 API 见 [站源 API](https://github.com/Serendipity404/playlet-sources/blob/main/spec/source-api-v1.md) 与 [docs/sources.md](docs/sources.md)。
 
 ## 代理

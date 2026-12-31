@@ -24,6 +24,9 @@ import (
 )
 
 func TestProxyDiscoveryPlaybackDownloads(t *testing.T) {
+	if Channel == "family" {
+		t.Skip("custom MacCMS sources require the personal channel")
+	}
 	resetTestRoot()
 	t.Cleanup(resetTestRoot)
 	invokeRaw(t, "", Params{"action": "initialize", "root": t.TempDir()})
@@ -64,6 +67,8 @@ func TestProxyDiscoveryPlaybackDownloads(t *testing.T) {
 				return
 			}
 			io.WriteString(w, `{"code":1,"page":1,"pagecount":1,"class":[{"type_id":1,"type_name":"test"}],"list":[{"vod_id":7,"vod_name":"fixture","vod_pic":"/cover.jpg","vod_play_url":"1$/film.mp4#2$/master.m3u8"}]}`)
+		case "/expired.jpg":
+			http.Error(w, "expired", http.StatusGone)
 		case "/cover.jpg":
 			w.Header().Set("Content-Type", "image/jpeg")
 			w.Write(cover.Bytes())
@@ -113,14 +118,41 @@ func TestProxyDiscoveryPlaybackDownloads(t *testing.T) {
 	if err := a.net.SetDefault(""); err != nil {
 		t.Fatal(err)
 	}
+	countLists := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return hits["/api/detail//"]
+	}
 	invoke(t, owner, Params{"action": "categories", "source": src})
+	beforeBrowse := countLists()
 	cat := invoke(t, owner, Params{"action": "catalog", "source": src})
 	drama := objects(cat["items"])[0]
 	if drama["sourceId"] != "7" || drama["id"] != src+":7" {
 		t.Fatal(drama)
 	}
+	for range 3 {
+		warm := invoke(t, owner, Params{"action": "catalog", "source": src})
+		if objects(warm["items"])[0]["id"] != drama["id"] {
+			t.Fatal(warm)
+		}
+	}
+	if listHits := countLists() - beforeBrowse; listHits != 1 {
+		t.Fatalf("cold and three warm reads made %d upstream requests", listHits)
+	}
+	invoke(t, owner, Params{"action": "catalog", "source": src, "force": true})
+	invoke(t, owner, Params{"action": "setSourceProxy", "source": src, "route": "profile:" + profile.ID})
+	invoke(t, owner, Params{"action": "catalog", "source": src})
+	if listHits := countLists() - beforeBrowse; listHits != 3 {
+		t.Fatalf("explicit refresh and route change made a total of %d upstream requests", listHits)
+	}
 	invoke(t, owner, Params{"action": "catalog", "source": src, "query": "find"})
-	invoke(t, owner, Params{"action": "cover", "drama": drama})
+	coverReply := invoke(t, owner, Params{"action": "cover", "drama": drama})
+	oldCover := Params{"id": drama["id"], "source": src, "cover": "http://fixture.example.test/expired.jpg"}
+	rejectedWith(t, owner, Params{"action": "cover", "drama": oldCover})
+	fromHistory := invoke(t, owner, Params{"action": "cover", "drama": oldCover, "refreshHistory": true})
+	if fromHistory["bytes"] != coverReply["bytes"] {
+		t.Fatal("expired history cover was not refreshed")
+	}
 	detail := invoke(t, owner, Params{"action": "detail", "drama": drama})
 	chapters := objects(detail["chapters"])
 	read := func(target, byteRange string) string {

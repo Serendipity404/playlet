@@ -116,6 +116,7 @@ type PreviewInfo struct {
 	Origin         string          `json:"origin"`
 	RepositoryName string          `json:"repositoryName,omitempty"`
 	Changelog      string          `json:"changelog,omitempty"`
+	ManifestDigest string          `json:"-"`
 }
 
 // Engine owns all source modules, repositories and the hot-update catalog.
@@ -815,12 +816,20 @@ func (e *Engine) Preview(ctx context.Context, repoID, id string) (PreviewInfo, e
 	rt.Close()
 	return PreviewInfo{
 		Manifest: dl.manifest, SHA256: dl.sha256, Origin: dl.origin,
-		RepositoryName: dl.repositoryName, Changelog: dl.changelog,
+		RepositoryName: dl.repositoryName, Changelog: dl.changelog, ManifestDigest: digestOf(dl.manifestBytes),
 	}, nil
 }
 
 // Install downloads, verifies and installs (or updates) a catalog module.
 func (e *Engine) Install(ctx context.Context, repoID, id string) (InstalledView, error) {
+	return e.installCatalog(ctx, repoID, id, nil)
+}
+
+func (e *Engine) InstallConfirmed(ctx context.Context, repoID, id string, preview PreviewInfo) (InstalledView, error) {
+	return e.installCatalog(ctx, repoID, id, &preview)
+}
+
+func (e *Engine) installCatalog(ctx context.Context, repoID, id string, preview *PreviewInfo) (InstalledView, error) {
 	e.mu.Lock()
 	repo, _, ok := e.repoByIDLocked(repoID)
 	e.mu.Unlock()
@@ -847,6 +856,9 @@ func (e *Engine) Install(ctx context.Context, repoID, id string) (InstalledView,
 	dl, err := e.downloadModule(ctx, repo, *entry)
 	if err != nil {
 		return InstalledView{}, err
+	}
+	if preview != nil && (preview.SHA256 != dl.sha256 || preview.ManifestDigest != digestOf(dl.manifestBytes)) {
+		return InstalledView{}, errors.New("安装包已变化，请重新预览")
 	}
 	if repo.Official {
 		dl.proof = c.Document

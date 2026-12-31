@@ -91,18 +91,28 @@ func (s *Store) activeUser(db interface{ QueryRow(string, ...any) *sql.Row }, se
 	return u, err
 }
 
-// SetAdultAccess updates a single session and reports whether the engine is still needed.
-func (s *Store) SetAdultAccess(session string, unlocked bool) bool {
+// SetAdultAccess updates a single session, persists the account's choice on this
+// device, and reports whether any session still needs adult sources unlocked.
+func (s *Store) SetAdultAccess(session string, unlocked bool) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	login, ok := s.sessions[session]
 	if unlocked {
-		if _, ok := s.sessions[session]; ok {
+		if ok {
+			if _, err := s.db.Exec(`INSERT INTO adult_access(user_id) VALUES(?) ON CONFLICT(user_id) DO NOTHING`, login.userID); err != nil {
+				return len(s.adult) != 0, err
+			}
 			s.adult[session] = true
 		}
 	} else {
 		delete(s.adult, session)
+		if ok {
+			if _, err := s.db.Exec(`DELETE FROM adult_access WHERE user_id=?`, login.userID); err != nil {
+				return len(s.adult) != 0, err
+			}
+		}
 	}
-	return len(s.adult) != 0
+	return len(s.adult) != 0, nil
 }
 
 func (s *Store) User(session string) (User, error) {
@@ -191,6 +201,9 @@ func (s *Store) logout(tx *sql.Tx, session string, reportRecovery bool) (any, er
 	if err != nil {
 		return nil, err
 	}
+	if _, err := tx.Exec(`DELETE FROM adult_access WHERE user_id=?`, s.sessions[session].userID); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -233,11 +246,21 @@ func (s *Store) signIn(tx *sql.Tx, action string, p map[string]any) (any, error)
 			return nil, err
 		}
 	}
+	rememberedAdult := false
+	if user.Admin {
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM adult_access WHERE user_id=?)`, user.ID).Scan(&rememberedAdult); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	session := loginToken()
 	s.sessions[session] = loginSession{userID: user.ID, recoveryDigest: digest}
+	if rememberedAdult {
+		s.adult[session] = true
+		user.Adult = true
+	}
 	result := map[string]any{"session": session, "user": user}
 	if credential != "" {
 		result["credential"] = credential
@@ -326,6 +349,11 @@ func updateUser(tx *sql.Tx, p map[string]any) (int64, error) {
 	}
 	if !exists {
 		return 0, errors.New("至少保留一位可用管理员")
+	}
+	if !admin || disabled {
+		if _, err := tx.Exec(`DELETE FROM adult_access WHERE user_id=?`, id); err != nil {
+			return 0, err
+		}
 	}
 	return id, nil
 }

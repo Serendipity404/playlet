@@ -1,10 +1,12 @@
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../core/core.dart';
 import '../core/source_session.dart';
+import 'about.dart';
 import 'admin.dart';
 import 'brand.dart';
 import 'downloads.dart';
@@ -13,46 +15,29 @@ import 'source_session_ui.dart';
 import 'sync.dart';
 
 class Settings extends StatefulWidget {
-  const Settings(this.library, this.logout, this.extras, {super.key});
+  const Settings(
+    this.library,
+    this.logout,
+    this.extras,
+    this.release, {
+    super.key,
+  });
   final Library library;
+  final AppRelease release;
   final Future<void> Function() logout;
   final Widget Function(Library)? extras;
   @override
   State<Settings> createState() => _SettingsState();
 }
 
-class _SettingsState extends State<Settings> with WidgetsBindingObserver {
+class _SettingsState extends State<Settings> {
   Json? adult;
   Library get library => widget.library;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     if (!library.bridge.family && library.user['admin'] == true) loadAdult();
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused && adult?['unlocked'] == true) {
-      Navigator.of(context).popUntil((route) => route.isFirst);
-      lockOnExit();
-    }
-  }
-
-  Future<void> lockOnExit() async {
-    try {
-      await library.bridge.call('adultLock');
-      await accessChanged();
-    } catch (e) {
-      if (mounted) feedbackMessage(context, e);
-    }
   }
 
   Future<void> accessChanged() async {
@@ -153,6 +138,48 @@ class _SettingsState extends State<Settings> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _pickVolume(String label, {bool restricted = false}) async {
+    var volume = library.defaultVolume(restricted: restricted);
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('$label · $volume%'),
+              Slider(
+                value: volume.toDouble(),
+                max: 100,
+                divisions: 100,
+                semanticFormatterCallback: (value) =>
+                    '$label ${value.round()}%',
+                onChanged: (value) => update(() => volume = value.round()),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, volume),
+                child: const Text('保存默认音量'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    try {
+      await library.preference(
+        restricted ? Library.restrictedVolumeKey : Library.defaultVolumeKey,
+        picked,
+      );
+      if (mounted) setState(() {});
+    } catch (error) {
+      if (mounted) feedbackMessage(context, error);
+    }
+  }
+
   Widget destination(
     BuildContext context,
     IconData icon,
@@ -195,8 +222,7 @@ class _SettingsState extends State<Settings> with WidgetsBindingObserver {
             ),
             subtitle: Text('${admin ? '本机管理员' : '本机用户'}$familyLabel'),
           ),
-          const SizedBox(height: 16),
-          const Divider(height: 14),
+          const SectionHeading('外观'),
           SwitchListTile(
             secondary: const Icon(Icons.light_mode_outlined),
             title: const Text('浅色模式'),
@@ -209,6 +235,7 @@ class _SettingsState extends State<Settings> with WidgetsBindingObserver {
               }
             },
           ),
+          const SectionHeading('播放偏好'),
           ListTile(
             leading: const Icon(Icons.high_quality_outlined),
             title: const Text('默认清晰度'),
@@ -223,7 +250,22 @@ class _SettingsState extends State<Settings> with WidgetsBindingObserver {
             trailing: const Icon(Icons.chevron_right),
             onTap: _pickSpeed,
           ),
-          const Divider(height: 16),
+          ListTile(
+            leading: const Icon(Icons.volume_up_outlined),
+            title: Text(family ? '默认音量' : '常规站源默认音量'),
+            subtitle: Text('${library.defaultVolume()}%'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _pickVolume(family ? '默认音量' : '常规站源默认音量'),
+          ),
+          if (!family)
+            ListTile(
+              leading: const Icon(Icons.volume_up_outlined),
+              title: const Text('限制级站源默认音量'),
+              subtitle: Text('${library.defaultVolume(restricted: true)}%'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _pickVolume('限制级站源默认音量', restricted: true),
+            ),
+          const SectionHeading('站源与设备'),
           if (admin)
             ListTile(
               leading: const Icon(Icons.hub_outlined),
@@ -276,6 +318,12 @@ class _SettingsState extends State<Settings> with WidgetsBindingObserver {
             ),
           if (widget.extras != null) widget.extras!(library),
           const Divider(height: 32),
+          destination(
+            context,
+            Icons.info_outline,
+            '关于 Playlet',
+            AboutPlaylet(widget.release),
+          ),
           ListTile(
             leading: const Icon(Icons.logout),
             title: const Text('退出登录'),
@@ -310,11 +358,22 @@ bool _isNewerVersion(dynamic candidate, dynamic current) {
   return false;
 }
 
-String _batchLabel(dynamic status) => switch ('$status') {
-  'install' => '安装',
-  'update' => '更新',
+String _batchLabel(Json item) => switch (item['status']) {
+  'install' => '安装并启用',
+  'update' => item['enable'] == true ? '更新并启用' : '更新',
+  'enable' => '启用',
   _ => '跳过',
 };
+
+String _batchKey(Json item) => '${item['repositoryId']}/${item['id']}';
+
+bool _sameModulePermissions(dynamic expected, dynamic actual) {
+  final declared = (expected as List? ?? []).map((value) => '$value').toList()
+    ..sort();
+  final verified = (actual as List? ?? []).map((value) => '$value').toList()
+    ..sort();
+  return listEquals(declared, verified);
+}
 
 Json _moduleRequest(Json item) {
   final repo = '${item['repositoryId'] ?? item['repo'] ?? ''}';
@@ -552,11 +611,8 @@ class _SourcesState extends State<_Sources> {
     }
   }
 
-  Future<List<Json>> loadStore({bool officialOnly = false}) async {
-    final store = officialOnly
-        ? await bridge.call('refreshCatalog', {'repositoryId': 'official'})
-              as Json
-        : await bridge.call('moduleStore') as Json;
+  Future<List<Json>> loadStore() async {
+    final store = await bridge.call('moduleStore') as Json;
     final List<Json> list = items(store)
         .where(
           (item) =>
@@ -582,13 +638,7 @@ class _SourcesState extends State<_Sources> {
         null,
       );
     }
-    return officialOnly
-        ? list
-              .where(
-                (m) => m['repositoryId'] == 'official' && m['adult'] != true,
-              )
-              .toList()
-        : list;
+    return list;
   }
 
   Future<void> install(bool local) async {
@@ -671,110 +721,152 @@ class _SourcesState extends State<_Sources> {
   }
 
   Future<void> installAll() async {
-    final store = await loadStore(officialOnly: true);
-    if (!mounted) return;
-    final current = items(await bridge.call('modules'));
-    if (!mounted) return;
-    final installedVersions = {
-      for (final m in current) '${m['id']}': '${m['version'] ?? ''}',
-    };
-    String statusOf(Json m) {
-      final id = '${m['id']}';
-      final installed =
-          m['installed'] == true || installedVersions.containsKey(id);
-      if (!installed) return 'install';
-      final installedVersion = installedVersions[id] ?? m['installedVersion'];
-      final update =
-          m['updateAvailable'] == true ||
-          _isNewerVersion(m['version'], installedVersion);
-      return update ? 'update' : 'skip';
-    }
+    Set<String>? retry;
+    do {
+      retry = await installBatch(retry);
+    } while (mounted && retry != null);
+  }
 
-    final plan = [
-      for (final m in store) {...m, 'status': statusOf(m)},
-    ];
-    final pending = plan.where((m) => m['status'] != 'skip').toList();
-    if (pending.isEmpty) {
-      if (mounted) {
-        feedbackMessage(
-          context,
-          warnings.isNotEmpty ? warnings.join('\n') : '商店中的站源均已安装，无需更新',
-        );
+  Future<Set<String>?> installBatch(Set<String>? retry) async {
+    final store = await loadStore();
+    if (!mounted) return null;
+    final current = {
+      for (final item in items(await bridge.call('modules'))) item['id']: item,
+    };
+    if (!mounted) return null;
+    final available = repositories
+        .where(
+          (repo) =>
+              repo['enabled'] == true && (!family || repo['id'] == 'official'),
+        )
+        .toList();
+    final repoIds = available.map((repo) => repo['id']).toSet();
+    final plan = <Json>[];
+    for (final item in store) {
+      if (!repoIds.contains(item['repositoryId']) ||
+          (retry != null && !retry.contains(_batchKey(item)))) {
+        continue;
       }
-      return;
+      final installed = current[item['id']];
+      final hasModule = item['installed'] == true || installed != null;
+      final version = installed?['version'] ?? item['installedVersion'];
+      final update =
+          item['updateAvailable'] == true ||
+          _isNewerVersion(item['version'], version);
+      final enable =
+          hasModule &&
+          (item['disabled'] == true || installed?['enabled'] == false);
+      String status = 'skip';
+      if (!hasModule) {
+        status = 'install';
+      } else if (update) {
+        status = 'update';
+      } else if (enable) {
+        status = 'enable';
+      }
+      plan.add({
+        ...item,
+        'status': status,
+        'current': version,
+        'enable': enable,
+      });
     }
-    final confirmed = await showDialog<bool>(
+    if (plan.isEmpty) {
+      feedbackMessage(context, '当前仓库没有可批量处理的站源');
+      return null;
+    }
+    final confirmed = await showDialog<List<Json>>(
       context: context,
-      builder: (_) => _BatchInstallDialog(plan: plan, pending: pending),
+      builder: (_) => _BatchInstallDialog(
+        plan: plan,
+        repositories: available,
+        retry: retry != null,
+      ),
     );
-    if (confirmed != true || !mounted) return;
-    var installedCount = 0, updatedCount = 0;
-    final failures = <String>[];
+    if (confirmed == null || !mounted) return null;
+    final pending = confirmed.where((m) => m['status'] != 'skip').toList();
+    var installedCount = 0, updatedCount = 0, enabledCount = 0;
+    final failures = <String, String>{};
+    final completed = <String>[];
     for (var i = 0; i < pending.length; i++) {
       final m = pending[i];
       final name = '${m['name'] ?? m['id']}';
-      if (!mounted) return;
+      if (!mounted) return null;
       setState(() => progress = '正在处理 $name（${i + 1}/${pending.length}）…');
       try {
-        final Json preview =
-            await bridge.call('prepareModule', _moduleRequest(m)) as Json;
-        if (preview['id'] != m['id'] ||
-            preview['repositoryId'] != 'official' ||
-            preview['version'] != m['version'] ||
-            (preview['adult'] == true) != (m['adult'] == true)) {
-          throw CoreError('模块信息已变化，请刷新商店后重新确认', null);
+        if (m['status'] != 'enable') {
+          final Json preview =
+              await bridge.call('prepareModule', _moduleRequest(m)) as Json;
+          if (_batchKey(preview) != _batchKey(m) ||
+              preview['version'] != m['version'] ||
+              (preview['adult'] == true) != (m['adult'] == true) ||
+              !['sha256', 'manifestSha256'].every(
+                (key) => '${m[key] ?? ''}'.isEmpty || preview[key] == m[key],
+              ) ||
+              !_sameModulePermissions(m['hosts'], preview['hosts']) ||
+              !_sameModulePermissions(
+                m['capabilities'],
+                preview['capabilities'],
+              )) {
+            throw CoreError('模块信息已变化，请刷新商店后重新确认', null);
+          }
+          if ('${preview['token'] ?? ''}'.isEmpty) {
+            throw CoreError('模块预览缺少安装令牌', null);
+          }
+          await bridge.call('installModule', {'token': preview['token']});
+          if (m['status'] == 'update') {
+            updatedCount++;
+          } else {
+            installedCount++;
+          }
         }
-        if ('${preview['token'] ?? ''}'.isEmpty) {
-          throw CoreError('模块预览缺少安装令牌', null);
+        if (m['enable'] == true) {
+          await bridge.call('enableModule', {
+            'source': m['id'],
+            'repositoryId': m['repositoryId'],
+            'version': m['status'] == 'update' ? m['version'] : m['current'],
+            'adult': m['adult'] == true,
+          });
+          enabledCount++;
         }
-        await bridge.call('installModule', {'token': preview['token']});
-        if (m['status'] == 'update') {
-          updatedCount++;
-        } else {
-          installedCount++;
-        }
+        completed.add('$name · 已${_batchLabel(m)}');
       } catch (e) {
-        failures.add('$name：$e');
+        failures[_batchKey(m)] = '$name：$e';
       }
     }
-    final skipped = plan.length - pending.length;
+    final skipped = confirmed.length - pending.length;
     if (mounted) setState(() => progress = null);
     await refresh();
-    if (!mounted) return;
-    if (failures.isNotEmpty) {
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true,
-          title: const Text('部分站源安装失败'),
-          content: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '安装 $installedCount 个，更新 $updatedCount 个，跳过 $skipped 个，失败 ${failures.length} 个。',
-              ),
-              const SizedBox(height: 10),
-              for (final failure in failures)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Text('· $failure'),
-                ),
-            ],
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('知道了'),
-            ),
+    if (!mounted) return null;
+    final summary =
+        '安装 $installedCount 个，更新 $updatedCount 个，启用 $enabledCount 个，跳过 $skipped 个，失败 ${failures.length} 个。';
+    final retryFailed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text(failures.isEmpty ? '站源处理完成' : '部分站源处理失败'),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(summary),
+            for (final result in completed) Text(result),
+            for (final failure in failures.values) Text(failure),
           ],
         ),
-      );
-    } else {
-      feedbackMessage(
-        context,
-        '站源安装完成：安装 $installedCount 个，更新 $updatedCount 个，跳过 $skipped 个',
-      );
-    }
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('关闭'),
+          ),
+          if (failures.isNotEmpty)
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('重试失败项'),
+            ),
+        ],
+      ),
+    );
+    return retryFailed == true ? failures.keys.toSet() : null;
   }
 
   Future<void> verifySource(Json source) async {
@@ -962,7 +1054,7 @@ class _SourcesState extends State<_Sources> {
             FilledButton.tonalIcon(
               onPressed: busy ? null : () => run(installAll),
               icon: const Icon(Icons.download_for_offline_outlined),
-              label: const Text('一键安装或更新官方站源'),
+              label: const Text('批量安装、更新或启用站源'),
             ),
             const SizedBox(height: 4),
             TextButton.icon(
@@ -1036,61 +1128,91 @@ class _SourcesState extends State<_Sources> {
   }
 }
 
-class _BatchInstallDialog extends StatelessWidget {
-  const _BatchInstallDialog({required this.plan, required this.pending});
+class _BatchInstallDialog extends StatefulWidget {
+  const _BatchInstallDialog({
+    required this.plan,
+    required this.repositories,
+    required this.retry,
+  });
   final List<Json> plan;
-  final List<Json> pending;
+  final List<Json> repositories;
+  final bool retry;
+
+  @override
+  State<_BatchInstallDialog> createState() => _BatchInstallDialogState();
+}
+
+class _BatchInstallDialogState extends State<_BatchInstallDialog> {
+  late final selected = {
+    for (final repo in widget.repositories)
+      if (widget.retry || repo['official'] == true) repo['id'],
+  };
+
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final plan = widget.plan
+        .where((item) => selected.contains(item['repositoryId']))
+        .toList();
+    final pending = plan.where((item) => item['status'] != 'skip').toList();
     final installs = pending.where((m) => m['status'] == 'install').length;
     final updates = pending.where((m) => m['status'] == 'update').length;
+    final enables = pending.where((m) => m['enable'] == true).length;
     final skipped = plan.length - pending.length;
     return AlertDialog(
       scrollable: true,
-      title: const Text('一键安装或更新官方站源'),
+      title: Text(widget.retry ? '重试失败项' : '批量处理站源'),
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
+          for (final repo in widget.repositories)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text('${repo['name'] ?? repo['id']}'),
+              value: selected.contains(repo['id']),
+              onChanged: (value) => setState(() {
+                if (value == true) {
+                  selected.add(repo['id']);
+                } else {
+                  selected.remove(repo['id']);
+                }
+              }),
+            ),
           Text(
-            '共 ${plan.length} 项。将安装 $installs 个、更新 $updates 个、跳过 $skipped 个。',
+            '安装 $installs 个，更新 $updates 个，启用已安装站源 $enables 个，跳过 $skipped 个。',
           ),
-          const SizedBox(height: 8),
-          const Text('模块会执行脚本并访问网络。如需逐项审核权限，请取消后从商店安装。'),
-          const SizedBox(height: 10),
-          for (final m in plan)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${m['name'] ?? m['id']} ${m['version'] ?? ''}',
-                    ),
-                  ),
-                  Text(
-                    _batchLabel(m['status']),
-                    style: TextStyle(
-                      color: m['status'] == 'skip'
-                          ? colors.onSurfaceVariant
-                          : colors.primary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
+          for (final item in plan)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                '${item['name'] ?? item['id']} ${item['status'] == 'enable' ? item['current'] : item['version'] ?? ''}',
               ),
+              subtitle: Text(
+                [
+                  item['repositoryName'] ?? item['repositoryId'],
+                  if (item['adult'] == true) '限制级',
+                  if (item['status'] != 'skip')
+                    ...(item['hosts'] as List? ?? []),
+                  if (item['status'] != 'skip')
+                    ...(item['capabilities'] as List? ?? []),
+                ].join(' · '),
+              ),
+              trailing: Text(_batchLabel(item)),
             ),
         ],
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context, false),
+          onPressed: () => Navigator.pop(context),
           child: const Text('取消'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          child: const Text('继续安装'),
+          onPressed: pending.isEmpty
+              ? null
+              : () => Navigator.pop(context, plan),
+          child: const Text('确认批量处理'),
         ),
       ],
     );

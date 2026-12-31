@@ -96,9 +96,12 @@ class _Video extends VideoPlayerPlatform {
   final events = <StreamController<VideoEvent>>[];
   final disposed = <int>[];
   final seeks = <Duration>[];
+  int plays = 0, pauses = 0;
   final uris = <String>[];
   final formatHints = <VideoFormat?>[];
   final speeds = <double>[];
+  final volumes = <int, double>{};
+  final volumesAtPlay = <double>[];
   Duration position = Duration.zero;
 
   @override
@@ -129,9 +132,13 @@ class _Video extends VideoPlayerPlatform {
   }
 
   @override
-  Future<void> play(int playerId) async {}
+  Future<void> play(int playerId) async {
+    plays++;
+    volumesAtPlay.add(volumes[playerId] ?? 1);
+  }
+
   @override
-  Future<void> pause(int playerId) async {}
+  Future<void> pause(int playerId) async => pauses++;
   @override
   Future<void> setLooping(int playerId, bool looping) async {}
   @override
@@ -140,7 +147,10 @@ class _Video extends VideoPlayerPlatform {
   }
 
   @override
-  Future<void> setVolume(int playerId, double volume) async {}
+  Future<void> setVolume(int playerId, double volume) async {
+    volumes[playerId] = volume;
+  }
+
   @override
   Future<void> setPreventsDisplaySleepDuringVideoPlayback(
     int playerId,
@@ -174,6 +184,8 @@ void main() {
     String source = 'playlet',
     int start = 6123,
     bool feed = false,
+    bool restricted = false,
+    bool offline = false,
     Map<String, Object> prefs = const {},
   }) async {
     tester.view.devicePixelRatio = 1;
@@ -183,9 +195,14 @@ void main() {
     final library = Library(bridge, {});
     bridge.prefs.addAll(prefs);
     await library.load();
-    if (feed) {
+    if (feed || restricted) {
       library.sources = [
-        {'id': source, 'continuousFeed': true, 'available': true},
+        {
+          'id': source,
+          'adult': restricted,
+          'continuousFeed': feed,
+          'available': true,
+        },
       ];
     }
     await tester.pumpWidget(
@@ -199,6 +216,7 @@ void main() {
           ],
           index: 1,
           positionMs: start,
+          offline: offline,
         ),
       ),
     );
@@ -225,9 +243,32 @@ void main() {
     expect(clock.position(999), 600);
     clock.update(600, 1000, 2);
     expect(clock.position(1016), 632);
-    expect(clock.position(1500), 1100);
+    expect(clock.position(1500), 1600);
     clock.update(8000, 1500, .5, reset: true);
     expect(clock.position(1516), 8008);
+  });
+
+  test('Danmaku stays in motion at sparse, irregular sample intervals', () {
+    final clock = DanmakuClock()..update(0, 0, 1);
+    const samples = {120: 106.0, 520: 498.0, 810: 808.0, 1430: 1424.0};
+    var last = clock.position(0);
+    for (var now = 10; now <= 1550; now += 10) {
+      final sample = samples[now];
+      if (sample != null) clock.update(sample, now.toDouble(), 1);
+      final current = clock.position(now.toDouble());
+      expect(current - last, inInclusiveRange(8.0 - 1e-8, 12.0 + 1e-8));
+      last = current;
+    }
+    expect(last, closeTo(1550, 25));
+    clock.update(1550, 1550, 0);
+    clock.update(1560, 1570, 0);
+    expect(clock.position(2000), 1560);
+    clock.update(500, 2100, 0, reset: true);
+    clock.update(500, 2300, .5);
+    expect(clock.position(2700), 700);
+    clock.update(700, 2700, 2);
+    expect(clock.position(3100), 1500);
+    expect(clock.position(6000), 3700);
   });
 
   testWidgets('Danmaku fetch is shared through transport changes', (
@@ -263,9 +304,15 @@ void main() {
     await show(tester, prefs: {'quality': 540, 'speed': 1.5});
     expect(bridge.requests('resolve').first['quality'], 540);
     expect(video.speeds, contains(1.5));
+    expect(find.byTooltip('播放倍速').hitTestable(), findsOneWidget);
+    expect(find.text('线路 1/2').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('清晰度'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('360P'));
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is CheckedPopupMenuItem<int> && widget.value == 360,
+      ),
+    );
     await tester.pumpAndSettle();
     expect(bridge.requests('resolve').last['quality'], 360);
     await tester.fling(find.byType(PageView), const Offset(0, -540), 900);
@@ -274,6 +321,72 @@ void main() {
     expect(bridge.requests('resolve').last['index'], 2);
     expect(bridge.requests('resolve').last['quality'], 540);
     expect(video.speeds.last, 1.5);
+    await close(tester);
+  });
+
+  testWidgets(
+    'volume starts muted and temporary changes survive route reloads',
+    (tester) async {
+      await show(tester, prefs: {'defaultVolume': 0});
+      expect(video.volumesAtPlay.single, 0);
+      await tester.tap(find.byTooltip('播放设置'));
+      await tester.pumpAndSettle();
+      final slider = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Slider),
+      );
+      tester.widget<Slider>(slider).onChanged!(.35);
+      await tester.pump();
+      expect(video.volumes.values.last, .35);
+      await tester.tapAt(const Offset(180, 100));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('清晰度'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is CheckedPopupMenuItem<int> && widget.value == 360,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(video.volumes.values.last, .35);
+
+      await tester.tap(find.text('线路 1/2'));
+      await tester.pumpAndSettle();
+      expect(bridge.requests('fallback'), isNotEmpty);
+      expect(video.volumes.values.last, .35);
+
+      await tester.fling(find.byType(PageView), const Offset(0, -540), 900);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(bridge.requests('resolve').last['index'], 2);
+      expect(video.volumesAtPlay.last, .35);
+      expect(bridge.prefs['defaultVolume'], 0);
+      await close(tester);
+    },
+  );
+
+  testWidgets('offline restricted playback starts with its own default', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      source: 'restricted',
+      restricted: true,
+      offline: true,
+      prefs: {'defaultVolume': 35, 'restrictedDefaultVolume': 0},
+    );
+    expect(bridge.requests('localPlayback'), isNotEmpty);
+    expect(video.volumesAtPlay.single, 0);
+    await close(tester);
+  });
+
+  testWidgets('invalid volume defaults to full volume before playback', (
+    tester,
+  ) async {
+    await show(tester, prefs: {'defaultVolume': 80.5});
+    expect(video.volumesAtPlay.single, 1);
     await close(tester);
   });
 
@@ -301,13 +414,42 @@ void main() {
     await show(tester);
     await tester.tap(find.byTooltip('清晰度'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('360P'));
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is CheckedPopupMenuItem<int> && widget.value == 360,
+      ),
+    );
     await tester.pumpAndSettle();
     expect(bridge.requests('resolve').last['quality'], 360);
     expect(bridge.requests('resolve').last['force'], true);
     expect(video.seeks.last.inMilliseconds, 6123);
     await close(tester);
   });
+
+  testWidgets(
+    'Fullscreen exposes speed and next route without opening settings',
+    (tester) async {
+      await show(tester);
+      await tester.tap(find.byTooltip('全屏'));
+      tester.view.physicalSize = const Size(640, 360);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('播放倍速'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is CheckedPopupMenuItem<double> && widget.value == 1.25,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(video.speeds.last, 1.25);
+      await tester.tap(find.widgetWithText(TextButton, '线路 1/2'));
+      await tester.pumpAndSettle();
+      expect(bridge.requests('fallback'), hasLength(1));
+      expect(find.text('线路 2/2'), findsOneWidget);
+      await close(tester);
+    },
+  );
 
   testWidgets('Player uses the decrypted CENC route when present', (
     tester,
@@ -427,11 +569,16 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
       expect(find.byTooltip('返回').hitTestable(), findsNothing);
-      expect(find.text('第 1 / 2 集'), findsOneWidget);
+      expect(find.text('1 / 2 · 第 1 集'), findsOneWidget);
       await tester.tapAt(const Offset(180, 360));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.byTooltip('退出刷剧模式').hitTestable(), findsOneWidget);
+      await tester.tapAt(const Offset(180, 360));
+      await tester.pump();
+      expect(find.byTooltip('播放').hitTestable(), findsOneWidget);
+      await tester.tapAt(const Offset(180, 360));
+      await tester.pump();
       await tester.pump(const Duration(seconds: 3, milliseconds: 100));
       expect(find.byTooltip('退出刷剧模式').hitTestable(), findsNothing);
       expect(bridge.requests('resolve').map((p) => p['index']).toList(), [
@@ -446,7 +593,7 @@ void main() {
         2,
       ]);
       expect(find.byKey(const ValueKey('feed-placeholder-1')), findsOneWidget);
-      expect(find.text('第 2 / 2 集'), findsOneWidget);
+      expect(find.text('2 / 2 · 第 2 集'), findsOneWidget);
       await tester.pumpAndSettle();
       video.events.last.add(VideoEvent(eventType: VideoEventType.completed));
       await tester.pump();
@@ -466,18 +613,83 @@ void main() {
   ) async {
     await show(tester, source: 'hongguo', feed: true);
     await tester.pump(const Duration(milliseconds: 50));
-    expect(find.text('第 1 / 2 集'), findsOneWidget);
+    expect(find.byTooltip('退出刷剧模式'), findsOneWidget);
     await tester.tapAt(const Offset(180, 360));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.byTooltip('退出刷剧模式'));
     await tester.pump();
-    expect(find.text('第 1 / 2 集'), findsNothing);
+    expect(find.byTooltip('退出刷剧模式'), findsNothing);
     expect(find.byTooltip('进入刷剧模式'), findsOneWidget);
     expect(find.byTooltip('进入刷剧模式').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('进入刷剧模式'));
     await tester.pump();
-    expect(find.text('第 1 / 2 集'), findsOneWidget);
+    expect(find.byTooltip('退出刷剧模式'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets(
+    'First tap reveals controls, second pauses and video lock blocks input',
+    (tester) async {
+      await show(tester, source: 'hongguo', feed: true);
+      await tester.pump(const Duration(milliseconds: 220));
+      final pauses = video.pauses;
+      expect(find.byTooltip('播放倍速').hitTestable(), findsNothing);
+      await tester.tapAt(const Offset(180, 360));
+      await tester.pump();
+      expect(video.pauses, pauses);
+      expect(find.byTooltip('播放倍速').hitTestable(), findsOneWidget);
+      await tester.tapAt(const Offset(180, 360));
+      await tester.pump();
+      expect(video.pauses, pauses + 1);
+      final plays = video.plays;
+      await tester.tapAt(const Offset(180, 360));
+      await tester.pump();
+      expect(video.plays, plays + 1);
+      await tester.tap(find.byTooltip('锁定视频控件'));
+      await tester.pump();
+      final seeks = video.seeks.length;
+      expect(find.byType(Slider), findsNothing);
+      await tester.tapAt(const Offset(180, 360));
+      await tester.fling(find.byType(PageView), const Offset(0, -500), 900);
+      await tester.pump();
+      expect(video.pauses, pauses + 1);
+      expect(video.seeks, hasLength(seeks));
+      expect(find.text('2 / 2 · 第 2 集'), findsNothing);
+      await tester.tap(find.byTooltip('解锁视频控件'));
+      await tester.pump();
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      slider.onChanged!(1000);
+      slider.onChanged!(2500);
+      await tester.pump();
+      expect(video.seeks, hasLength(seeks));
+      slider.onChangeEnd!(2500);
+      await tester.pump();
+      expect(video.seeks, hasLength(seeks + 1));
+      expect(video.seeks.last.inMilliseconds, 2500);
+      await close(tester);
+    },
+  );
+
+  testWidgets('Fullscreen lock stays on during automatic episode advance', (
+    tester,
+  ) async {
+    await show(tester);
+    await tester.tap(find.byTooltip('全屏'));
+    tester.view.physicalSize = const Size(720, 360);
+    await tester.pump();
+    await tester.tap(find.byTooltip('锁定视频控件'));
+    await tester.pump();
+    expect(find.byTooltip('解锁视频控件'), findsOneWidget);
+    expect(find.byTooltip('退出全屏'), findsNothing);
+    video.events.first.add(VideoEvent(eventType: VideoEventType.completed));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(bridge.requests('resolve').last['index'], 2);
+    expect(find.byTooltip('解锁视频控件'), findsOneWidget);
+    await tester.tap(find.byTooltip('解锁视频控件'));
+    await tester.pump();
+    expect(find.byTooltip('退出全屏').hitTestable(), findsOneWidget);
     await close(tester);
   });
 
@@ -489,6 +701,7 @@ void main() {
       for (final (source, url) in [
         ('hongguo', valid),
         ('other', valid),
+        ('supjav', 'https://supjav.com/zh/1234.html'),
         ('hongguo', '$valid?redirect=bad'),
         ('hongguo', '$hongguoOrigin.evil.example/player/123/a'),
       ]) {
@@ -497,6 +710,7 @@ void main() {
           find.text('前往红果观看'),
           source == 'hongguo' && url == valid ? findsOneWidget : findsNothing,
         );
+        expect(find.text('在 SupJav 官网观看'), findsNothing);
         await tester.tap(find.text('重试'));
         await tester.pump();
         expect(bridge.requests('resolve').last['force'], true);

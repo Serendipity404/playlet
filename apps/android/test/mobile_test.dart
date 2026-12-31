@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlet/core/core.dart';
+import 'package:playlet/features/settings.dart';
+import 'package:playlet/features/source_session_ui.dart';
 import 'package:playlet/main.dart';
 
 const drama = <String, dynamic>{
@@ -25,6 +28,7 @@ const film = <String, dynamic>{
 class FakeCore extends Core {
   bool first = false, admin = true;
   bool familyMode = false, refuseRecovery = false, failLibraryOnce = false;
+  Json release = {'available': false};
   @override
   bool get family => familyMode;
   final custom = <Json>[];
@@ -87,7 +91,8 @@ class FakeCore extends Core {
     ],
     'repositories': [
       for (final repository in repositories)
-        if (repository['id'] != 'official-adult') {...repository},
+        if (repository['id'] != 'official-adult' || adultAllowed)
+          {...repository},
     ],
     'warnings': <String>[],
   };
@@ -285,8 +290,8 @@ class FakeCore extends Core {
         return {
           ...item,
           'token': 'approved-$id',
-          'hosts': item['hosts'] ?? ['api.example.org'],
-          'capabilities': ['search'],
+          'hosts': item['hosts'] ?? [],
+          'capabilities': item['capabilities'] ?? [],
         };
       case 'installModule':
         final item = storeItems.singleWhere(
@@ -397,6 +402,12 @@ class FakeCore extends Core {
             'ip': '203.0.113.9',
           },
         };
+      case 'checkUpdate':
+        return release;
+      case 'sourceSessionStatus':
+        return {'verified': false};
+      case 'sourceSessionSave':
+        return {'verified': adultUnlocked};
       case 'logout':
       case 'cancelRead':
         return true;
@@ -422,6 +433,19 @@ Future<void> tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> revealSetting(
+  WidgetTester tester,
+  String label, {
+  double delta = 250,
+}) => tester.scrollUntilVisible(
+  find.text(label),
+  delta,
+  scrollable: find.descendant(
+    of: find.byType(Settings),
+    matching: find.byType(Scrollable),
+  ),
+);
+
 Future<void> enter(WidgetTester t, FakeCore core) async {
   await t.binding.setSurfaceSize(const Size(390, 844));
   addTearDown(() => t.binding.setSurfaceSize(null));
@@ -437,6 +461,86 @@ Future<void> enter(WidgetTester t, FakeCore core) async {
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+  testWidgets('startup offers a newer package in About Playlet', (t) async {
+    const channel = MethodChannel('app.playlet/about');
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => '1.0.6');
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final core = FakeCore()
+      ..release = {
+        'available': true,
+        'version': '1.0.7',
+        'assetUrl': 'https://github.com/Serendipity404/playlet/releases/download/v1.0.7/Playlet-1.0.7-android-arm64-x64.apk',
+      };
+    await enter(t, core);
+    expect(find.text('Playlet 1.0.7 已发布'), findsOneWidget);
+    await tap(t, find.text('查看更新'));
+    expect(find.text('关于 Playlet'), findsOneWidget);
+    expect(find.text('1.0.6'), findsOneWidget);
+    expect(find.text('Serendipity404'), findsOneWidget);
+    expect(find.text('打开手机安装包下载页'), findsOneWidget);
+    await tap(t, find.text('检查更新'));
+    expect(core.last('checkUpdate'), {
+      'action': 'checkUpdate',
+      'version': '1.0.6',
+      'manual': true,
+    });
+  });
+
+  testWidgets('verification retries its caller only after saving', (t) async {
+    const channel = MethodChannel('app.playlet/source_verify');
+    final messenger = t.binding.defaultBinaryMessenger;
+    var cancelled = true;
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      if (cancelled) throw PlatformException(code: 'cancelled');
+      return {'cookie': 'fixture=test', 'userAgent': 'fixture'};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final core = FakeCore();
+    var retried = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                if (await showSourceVerificationDialog(
+                  context,
+                  core,
+                  'supjav',
+                )) {
+                  retried++;
+                }
+              },
+              child: const Text('当前站源'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tap(t, find.text('当前站源'));
+    final open = find.text('打开 SupJav 官网验证');
+    await tap(t, open);
+    expect(find.text('已取消官网验证'), findsOneWidget);
+    expect(retried, 0);
+    expect(
+      core.calls.where((call) => call['action'] == 'sourceSessionSave'),
+      isEmpty,
+    );
+
+    cancelled = false;
+    await tap(t, open);
+    expect(find.text('验证会话未保存，请重新完成验证'), findsOneWidget);
+    expect(retried, 0);
+
+    core.adultUnlocked = true;
+    await tap(t, open);
+    expect(core.last('sourceSessionSave')['source'], 'supjav');
+    expect(retried, 1);
+    expect(find.text('当前站源'), findsOneWidget);
+    expect(open, findsNothing);
+  });
 
   testWidgets('restores saved login and retries a temporary library failure', (
     t,
@@ -495,11 +599,12 @@ void main() {
       Theme.of(t.element(find.text('我的').first)).brightness,
       Brightness.light,
     );
+    await revealSetting(t, '退出登录');
     await tap(t, find.text('退出登录'));
     expect(core.session, isEmpty);
     expect(find.text('登录'), findsOneWidget);
   });
-  testWidgets('playback defaults save quality and speed preferences', (
+  testWidgets('playback defaults save quality, speed and volume preferences', (
     t,
   ) async {
     final core = FakeCore();
@@ -523,6 +628,30 @@ void main() {
       'value': {'value': 1.5},
     });
     expect(find.text('1.5×'), findsOneWidget);
+    await tap(t, find.text('常规站源默认音量'));
+    expect(find.text('常规站源默认音量 · 100%'), findsOneWidget);
+    t.widget<Slider>(find.byType(Slider)).onChanged!(35);
+    await t.pump();
+    await tap(t, find.text('保存默认音量'));
+    expect(core.last('save'), {
+      'action': 'save',
+      'kind': 'preference',
+      'key': 'defaultVolume',
+      'value': {'value': 35},
+    });
+    expect(find.text('35%'), findsWidgets);
+    await tap(t, find.text('限制级站源默认音量'));
+    t.widget<Slider>(find.byType(Slider)).onChanged!(0);
+    await t.pump();
+    await tap(t, find.text('保存默认音量'));
+    expect(core.last('save'), {
+      'action': 'save',
+      'kind': 'preference',
+      'key': 'restrictedDefaultVolume',
+      'value': {'value': 0},
+    });
+    expect(find.text('35%'), findsOneWidget);
+    expect(find.text('0%'), findsOneWidget);
   });
 
   testWidgets('Sync checks both devices before refreshing the library', (
@@ -758,8 +887,14 @@ void main() {
       'origin': 'official',
       'repositoryId': 'official',
     };
+    core.repositories.add({
+      'id': 'official-adult',
+      'name': '限制级仓库',
+      'enabled': true,
+      'official': true,
+    });
     core.installed.addAll([
-      {...same, 'enabled': true},
+      {...same, 'enabled': false},
       {...old, 'version': '1.0.9', 'enabled': true},
     ]);
     core.storeItems
@@ -786,34 +921,44 @@ void main() {
           'version': '1.0.0',
           'adult': true,
           'origin': 'official',
-          'repositoryId': 'official',
+          'repositoryId': 'official-adult',
         },
       ]);
     await enter(t, core);
     await tap(t, find.text('我的'));
     await tap(t, find.text('站源管理'));
-    await tap(t, find.text('一键安装或更新官方站源'));
-    expect(find.textContaining('共 3 项。将安装 1 个、更新 1 个、跳过 1 个。'), findsOneWidget);
-    expect(find.text('新站'), findsNothing);
+    await tap(t, find.text('批量安装、更新或启用站源'));
+    expect(find.text('安装 2 个，更新 1 个，启用已安装站源 1 个，跳过 0 个。'), findsOneWidget);
+    expect(find.text('限制级仓库'), findsOneWidget);
     await tap(t, find.text('取消'));
     expect(core.calls.where((c) => c['action'] == 'prepareModule'), isEmpty);
-    await tap(t, find.text('一键安装或更新官方站源'));
-    await tap(t, find.text('继续安装'));
-    expect(find.text('部分站源安装失败'), findsOneWidget);
+    await tap(t, find.text('批量安装、更新或启用站源'));
+    await tap(t, find.text('确认批量处理'));
+    expect(find.text('部分站源处理失败'), findsOneWidget);
     expect(find.textContaining('故障站：下载超时'), findsOneWidget);
-    expect(find.text('安装 0 个，更新 1 个，跳过 1 个，失败 1 个。'), findsOneWidget);
+    expect(find.text('安装 1 个，更新 1 个，启用 1 个，跳过 0 个，失败 1 个。'), findsOneWidget);
     expect(core.calls.where((c) => c['action'] == 'prepareModule'), [
       {'action': 'prepareModule', 'source': 'broken', 'repo': 'official'},
       {'action': 'prepareModule', 'source': 'upgrade', 'repo': 'official'},
+      {'action': 'prepareModule', 'source': 'new', 'repo': 'official-adult'},
     ]);
+    expect(core.last('enableModule'), {
+      'action': 'enableModule',
+      'source': 'same',
+      'repositoryId': 'official',
+      'version': '1.0.0',
+      'adult': false,
+    });
     expect(core.calls.where((c) => c['action'] == 'installModule'), [
       {'action': 'installModule', 'token': 'approved-upgrade'},
+      {'action': 'installModule', 'token': 'approved-new'},
     ]);
-    await tap(t, find.text('知道了'));
+    await tap(t, find.text('重试失败项'));
+    expect(find.text('故障站 1.0.0'), findsOneWidget);
+    expect(find.text('新站 1.0.0'), findsNothing);
+    await tap(t, find.text('取消'));
     expect(find.text('保留站'), findsOneWidget);
     expect(find.text('upgrade · 1.0.10'), findsOneWidget);
-    await tap(t, find.byTooltip('刷新'));
-    expect(find.text('新站'), findsNothing);
   });
   testWidgets(
     'non-admin has no source manager and missing chapter never resumes by stale index',
@@ -1033,6 +1178,7 @@ void main() {
     });
     await enter(t, core);
     await tap(t, find.text('我的'));
+    await revealSetting(t, '个人版 · 未设置 PIN');
     expect(find.text('个人版 · 未设置 PIN'), findsOneWidget);
     await tap(t, find.text('站源管理'));
     await tap(t, find.text('从商店安装或更新'));
@@ -1084,11 +1230,30 @@ void main() {
       'confirm18': true,
     });
     expect(find.text('个人版 · 已解锁'), findsOneWidget);
+    final lockCalls = core.calls.where((c) => c['action'] == 'adultLock');
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      t.binding.handleAppLifecycleStateChanged(state);
+    }
+    await t.pump();
+    expect(core.calls.where((c) => c['action'] == 'adultLock'), lockCalls);
+    expect(find.text('个人版 · 已解锁'), findsOneWidget);
+    for (final state in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      t.binding.handleAppLifecycleStateChanged(state);
+    }
   });
   testWidgets('proxy profiles save, test, route, edit and delete', (t) async {
     final core = FakeCore();
     await enter(t, core);
     await tap(t, find.text('我的'));
+    await revealSetting(t, '网络代理');
     await tap(t, find.text('网络代理'));
     expect(core.last('proxyState')['action'], 'proxyState');
     expect(find.text('尚未添加代理配置，默认直连。'), findsOneWidget);

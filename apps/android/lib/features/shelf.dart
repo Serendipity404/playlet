@@ -94,6 +94,7 @@ class _ShelfState extends State<Shelf> {
         final updated = kind == 'follow' ? updates[drama['id']] : null;
         final count = number(updated?['episodes']);
         final hasNew = count > number(drama['episodes']);
+        final duration = number(record['durationMs']);
         return Card(
           margin: const EdgeInsets.only(bottom: 8),
           clipBehavior: Clip.antiAlias,
@@ -105,7 +106,11 @@ class _ShelfState extends State<Shelf> {
                 SizedBox(
                   width: 72,
                   height: 98,
-                  child: Cover(library.bridge, drama),
+                  child: Cover(
+                    library.bridge,
+                    drama,
+                    refreshHistory: kind == 'progress',
+                  ),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -118,11 +123,25 @@ class _ShelfState extends State<Shelf> {
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      Text(library.sourceName(drama)),
-                      if (kind == 'progress')
+                      Text(
+                        library.sourceName(drama),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      if (kind == 'progress') ...[
+                        const SizedBox(height: 5),
                         Text(
                           '第 ${record['index']} 集 · ${clock(number(record['positionMs']))}',
                         ),
+                        if (duration > 0) ...[
+                          const SizedBox(height: 7),
+                          LinearProgressIndicator(
+                            value: (number(record['positionMs']) / duration)
+                                .clamp(0.0, 1.0),
+                            borderRadius: BorderRadius.circular(3),
+                            semanticsLabel: '观看进度',
+                          ),
+                        ],
+                      ],
                       if (hasNew)
                         TextButton(
                           onPressed: () => change(kind, drama, updated),

@@ -3,12 +3,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowR
 import { invoke } from '@tauri-apps/api/core'
 import Hls from 'hls.js'
 import {
-  ArrowLeft, AudioLines, Cast, ExternalLink, ListVideo, LoaderCircle, Maximize, MessageSquare, Minimize,
-  Monitor, Pause, Play, RefreshCw, ShieldCheck, SkipBack, SkipForward, Smartphone, VideoOff, Volume2, VolumeX,
+  ArrowLeft, AudioLines, Cast, ExternalLink, ListVideo, LoaderCircle, LockKeyhole, Maximize, MessageSquare,
+  Minimize, Monitor, Pause, Play, RefreshCw, RotateCcw, RotateCw, Settings2, ShieldCheck, SkipBack, SkipForward,
+  Smartphone, UnlockKeyhole, VideoOff, Volume2, VolumeX,
 } from 'lucide-vue-next'
 import { call, CoreError } from '../services/core'
 import type { Entry, Plan, Playback, Source } from '../services/media'
-import { activeQuality, danmakuLoader, episodeAt, feedStepForKey, feedStepForWheel, loadPlan, playbackUrl, playerPreferences, usesHls } from '../services/playback'
+import { activeQuality, danmakuLoader, defaultVolume, episodeAt, feedStepForKey, feedStepForWheel, loadPlan, playbackUrl, playerPreferences, usesHls } from '../services/playback'
 import { message } from '../services/request'
 import { needsVerification } from '../services/sourceSession'
 import DanmakuOverlay from '../components/DanmakuOverlay.vue'
@@ -26,6 +27,9 @@ const chapter = computed(() => current.value.chapter)
 const episode = computed(() => chapter.value?.title || `第 ${current.value.index} 集`)
 const rail = ref(!props.local)
 const full = ref(false)
+const locked = ref(false)
+const lockControl = ref<HTMLButtonElement>()
+const unlockControl = ref<HTMLButtonElement>()
 const feedCapable = computed(() => !props.local && props.source?.continuousFeed === true)
 const feedMode = ref(feedCapable.value)
 const visible = ref(true)
@@ -37,11 +41,15 @@ const verifySource = ref('')
 const notice = ref('')
 const position = ref(Math.max(0, props.positionMs))
 const duration = ref(0)
-const volume = ref(1)
-const muted = ref(false)
+const seekThumbSize = 12
+const scrub = ref<{ pointerId: number; position: number }>()
+const shownPosition = computed(() => scrub.value?.position ?? position.value)
+const volume = ref(defaultVolume(props.entries, props.source?.adult === true) / 100)
+const muted = ref(volume.value === 0)
 const official = computed(() => {
   const url = chapter.value?.pageUrl
-  return props.drama.source === 'hongguo' && typeof url === 'string' &&
+  if (typeof url !== 'string') return ''
+  return props.drama.source === 'hongguo' &&
     /^https:\/\/hongguoduanju\.com\/player\/[0-9]+\/[A-Za-z0-9_-]+$/.test(url) ? url : ''
 })
 let generation = 0
@@ -55,14 +63,15 @@ const prefs = reactive(playerPreferences(props.entries))
 const defaultQuality = prefs.quality
 const displayQuality = computed(() => activeQuality(quality.value, plan.value?.quality, plan.value?.qualities ?? []))
 const speeds = [...new Set([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, prefs.speed])].sort((a, b) => a - b)
-const panel = ref<'danmaku' | 'cast'>()
+const panel = ref<'preferences' | 'danmaku' | 'cast'>()
 const canDanmaku = computed(() => !props.local && props.source?.danmaku && !!plan.value?.danmakuId)
 const loadDanmaku = danmakuLoader()
 const casting = ref(false)
+const canSeek = computed(() => !locked.value && !!duration.value && !!plan.value && !error.value && !casting.value)
 let autoplay = true
 let hls: Hls | undefined
 let listeners: AbortController | undefined
-let idle: number, watchdog: number, periodic: number, messageTimer: number, clickTimer: number
+let idle: number, watchdog: number, periodic: number, messageTimer: number
 let closing = false
 let saves = Promise.resolve()
 
@@ -77,9 +86,23 @@ function show(text: string) {
   messageTimer = window.setTimeout(() => notice.value = '', 2600)
 }
 function reveal() {
+  if (locked.value) return
   visible.value = true
   clearTimeout(idle)
   idle = window.setTimeout(() => visible.value = false, 3000)
+}
+function lock() {
+  if (casting.value || verifySource.value) return
+  cancelScrub()
+  panel.value = undefined
+  locked.value = true
+  clearTimeout(idle)
+  void nextTick(() => unlockControl.value?.focus())
+}
+function unlock() {
+  locked.value = false
+  reveal()
+  void nextTick(() => lockControl.value?.focus())
 }
 function prefer(key: keyof typeof prefs) {
   const value = { value: prefs[key] }
@@ -160,7 +183,7 @@ async function preloadNext() {
 }
 function detach() {
   clearTimeout(watchdog)
-  clearTimeout(clickTimer)
+  cancelScrub()
   listeners?.abort()
   video.value?.pause()
   hls?.destroy()
@@ -203,7 +226,6 @@ async function load(previous?: Plan, cached?: Plan) {
     if (id !== generation) return release(next.session)
     plan.value = next
     attach(next, id)
-    if (id === generation && plan.value === next && !error.value) void preloadNext()
   } catch (cause) {
     // A successful fallback keeps the same gateway session alive on its next route.
     if (previous && !plan.value) release(previous.session)
@@ -258,7 +280,7 @@ function attach(next: Plan, id: number) {
   on('error', () => { if (v.error) failed(id, mediaFailure(v.error)) })
   on('waiting', wait)
   on('playing', () => { ready(); playing.value = true; reveal() })
-  on('canplay', ready)
+  on('canplay', () => { ready(); void preloadNext() })
   on('pause', () => { playing.value = false; void save() })
   on('loadedmetadata', () => {
     if (!Number.isFinite(v.duration)) return
@@ -280,6 +302,8 @@ function attach(next: Plan, id: number) {
   })
   wait()
   v.defaultPlaybackRate = v.playbackRate = prefs.speed
+  v.volume = volume.value
+  v.muted = muted.value
   if (usesHls(next, url)) {
     if (Hls.isSupported()) {
       hls = new Hls({ enableWorker: false })
@@ -309,16 +333,55 @@ function play(id: number) {
 }
 function toggle() {
   const v = video.value
-  if (!v || !plan.value || error.value || casting.value) return
+  if (locked.value || !v || !plan.value || error.value || casting.value) return
   if (v.paused) play(generation)
   else v.pause()
   reveal()
 }
 function seek(ms: number) {
-  if (!duration.value || !video.value || !plan.value || error.value || casting.value) return
+  const v = video.value
+  if (!v || !canSeek.value) return
   position.value = Math.max(0, Math.min(ms, duration.value))
-  video.value.currentTime = position.value / 1000
+  v.currentTime = position.value / 1000
   reveal()
+}
+function skip(delta: number) {
+  if (video.value) seek(Math.round(video.value.currentTime * 1000) + delta)
+}
+function scrubPosition(event: PointerEvent, input: HTMLInputElement) {
+  const { left, width } = input.getBoundingClientRect()
+  const offset = event.clientX - left - seekThumbSize / 2
+  const fraction = Math.max(0, Math.min(1, offset / Math.max(1, width - seekThumbSize)))
+  return Math.round(fraction * duration.value)
+}
+function startScrub(event: PointerEvent) {
+  if (!canSeek.value || !event.isPrimary || event.button !== 0) return
+  const input = event.currentTarget as HTMLInputElement
+  // Handle pointer dragging here so native range input events remain immediate for keyboard and assistive input.
+  event.preventDefault()
+  input.focus({ preventScroll: true })
+  input.setPointerCapture(event.pointerId)
+  scrub.value = { pointerId: event.pointerId, position: scrubPosition(event, input) }
+  reveal()
+}
+function moveScrub(event: PointerEvent) {
+  if (scrub.value?.pointerId !== event.pointerId) return
+  scrub.value.position = scrubPosition(event, event.currentTarget as HTMLInputElement)
+}
+function finishScrub(event: PointerEvent) {
+  if (scrub.value?.pointerId !== event.pointerId) return
+  const at = scrubPosition(event, event.currentTarget as HTMLInputElement)
+  cancelScrub()
+  seek(at)
+}
+function cancelScrub(event?: PointerEvent) {
+  if (!event || scrub.value?.pointerId === event.pointerId) scrub.value = undefined
+}
+function seekInput(event: Event) {
+  const input = event.currentTarget as HTMLInputElement
+  const at = input.valueAsNumber
+  cancelScrub()
+  seek(at)
 }
 function changeVolume(value: number) {
   if (!video.value) return
@@ -338,43 +401,69 @@ function toggleRail() {
   rail.value = !rail.value
   if (rail.value) void nextTick(scrollCurrent)
 }
+function useRailByDefault() {
+  return !props.local && !full.value && !feedMode.value && (root.value?.clientWidth ?? 0) > 820
+}
+function closeRailOnNarrowWindow() {
+  if ((root.value?.clientWidth ?? 0) <= 820) rail.value = false
+}
 function enterFeed() {
   if (!feedCapable.value) return
   panel.value = undefined
   rail.value = false
   feedMode.value = true
   reveal()
-  void preloadNext()
+  if (!busy.value) void preloadNext()
 }
 function exitFeed() {
   if (!feedMode.value) return
   feedMode.value = false
   dropPreload()
-  rail.value = !props.local && (root.value?.clientWidth ?? 0) > 820
+  rail.value = useRailByDefault()
   reveal()
 }
 function fullscreenChange() {
   full.value = document.fullscreenElement === root.value
-  rail.value = !props.local && !full.value && !feedMode.value
-  reveal()
+  rail.value = useRailByDefault()
+  if (locked.value) unlockControl.value?.focus()
+  else reveal()
 }
 async function fullscreen() {
-  clearTimeout(clickTimer)
   try {
     if (full.value) await document.exitFullscreen()
     else await root.value?.requestFullscreen()
   } catch { show('当前窗口不支持全屏') }
 }
 function keydown(e: KeyboardEvent) {
-  if (e.altKey || e.metaKey || e.ctrlKey || closing) return
-  if (e.key !== 'Escape' && (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement)) return
-  if (e.key === 'Escape' && panel.value) {
+  if (closing) return
+  const key = e.key.toLowerCase()
+  if (locked.value) {
+    if (e.target === unlockControl.value && [' ', 'enter'].includes(key) && !e.repeat) return
+    if (key === 'tab') unlockControl.value?.focus()
+    if (key === 'escape') {
+      if (full.value) void fullscreen()
+      else void close()
+    }
+    e.preventDefault()
+    e.stopPropagation()
+    return
+  }
+  if (e.altKey || e.metaKey || e.ctrlKey) return
+  if (key === 'escape' && scrub.value) {
+    cancelScrub()
+    reveal()
+    e.preventDefault()
+    e.stopPropagation()
+    return
+  }
+  if (key !== 'escape' && e.target instanceof HTMLElement &&
+    (e.target.matches('input, select, textarea') || e.target.isContentEditable)) return
+  if (key === 'escape' && panel.value) {
     if (!casting.value) panel.value = undefined
     e.preventDefault()
     return
   }
-  if (e.target instanceof HTMLButtonElement && [' ', 'Enter'].includes(e.key)) return
-  const key = e.key.toLowerCase()
+  if (e.target instanceof HTMLButtonElement && [' ', 'enter'].includes(key)) return
   const feedStep = feedStepForKey(key)
   if (feedMode.value && feedStep) {
     void select(index.value + feedStep)
@@ -384,8 +473,8 @@ function keydown(e: KeyboardEvent) {
   }
   switch (key) {
     case ' ': case 'k': toggle(); break
-    case 'arrowleft': seek(position.value - 5000); break
-    case 'arrowright': seek(position.value + 5000); break
+    case 'arrowleft': skip(-5000); break
+    case 'arrowright': skip(5000); break
     case 'arrowup': changeVolume(volume.value + 0.05); break
     case 'arrowdown': changeVolume(volume.value - 0.05); break
     case 'm': mute(); break
@@ -403,10 +492,11 @@ async function openOfficial() {
   try { await invoke('open_hongguo', { url: official.value }) }
   catch { show('无法打开红果，请检查浏览器设置') }
 }
-function clickVideo(e: MouseEvent) {
-  if (e.detail === 1) clickTimer = window.setTimeout(toggle, 220)
-}
 function onWheel(e: WheelEvent) {
+  if (locked.value) {
+    e.preventDefault()
+    return
+  }
   const step = feedStepForWheel(e.deltaY)
   if (!feedMode.value || e.ctrlKey || !step) return
   e.preventDefault()
@@ -415,7 +505,7 @@ function onWheel(e: WheelEvent) {
   void select(index.value + step)
 }
 function onHidden() {
-  if (document.hidden) { video.value?.pause(); void save() }
+  if (document.hidden) { cancelScrub(); video.value?.pause(); void save() }
 }
 async function close() {
   if (closing) return
@@ -428,7 +518,8 @@ async function close() {
 }
 onMounted(() => {
   root.value?.focus()
-  rail.value = !props.local && !feedMode.value && (root.value?.clientWidth ?? 0) > 820
+  rail.value = useRailByDefault()
+  window.addEventListener('resize', closeRailOnNarrowWindow)
   root.value?.addEventListener('wheel', onWheel, { passive: false })
   document.addEventListener('fullscreenchange', fullscreenChange)
   document.addEventListener('visibilitychange', onHidden)
@@ -439,6 +530,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   if (!closing) { void save(); dropPreload(); stop() }
+  window.removeEventListener('resize', closeRailOnNarrowWindow)
   root.value?.removeEventListener('wheel', onWheel)
   if (wheelLock !== undefined) window.clearTimeout(wheelLock)
   clearTimeout(idle)
@@ -451,82 +543,83 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="root" class="cinema" :class="{ feed: feedMode }" tabindex="-1" aria-label="视频播放器" @keydown="keydown" @mousemove="reveal">
-    <main class="stage" :class="{ idle: playing && !visible && !busy && !panel }">
-      <video ref="video" playsinline @click="clickVideo" @dblclick="fullscreen" />
+  <section ref="root" class="cinema" :class="{ feed: feedMode, locked }" tabindex="-1" aria-label="视频播放器" @keydown="keydown" @mousemove="reveal">
+    <main class="stage" :class="{ idle: !locked && playing && !visible && !busy && !panel && !scrub }">
+      <video ref="video" playsinline @click="toggle" />
       <DanmakuOverlay v-if="canDanmaku && plan && duration && video" :key="plan.session"
         :session="plan.session" :duration="duration" :video="video" :load="loadDanmaku"
-        :enabled="prefs.danmaku && !casting && !feedMode" :opacity="prefs.danmakuOpacity" :size="prefs.danmakuSize" />
-      <header v-if="feedMode" class="feed-head">
+        :enabled="prefs.danmaku && !casting" :locked="locked" :opacity="prefs.danmakuOpacity" :size="prefs.danmakuSize" />
+      <button v-if="locked" ref="unlockControl" class="unlock" @click="unlock"><UnlockKeyhole />解锁播放控件</button>
+      <header v-if="!locked" :class="{ 'feed-head': feedMode }">
         <button title="返回 (Esc)" @click="close"><ArrowLeft /></button>
         <strong>{{ drama.title }}</strong>
-        <span class="feed-episode">第 {{ index }} / {{ chapters.length }} 集</span>
-        <div class="space" />
-        <time>{{ time(position) }} / {{ time(duration) }}</time>
+        <span v-if="feedMode" class="feed-episode">第 {{ index }} / {{ chapters.length }} 集</span>
+        <span v-else>{{ local ? `离线 · 第 ${current.index} 集` : episode }}</span>
       </header>
-      <header v-else>
-        <button title="返回 (Esc)" @click="close"><ArrowLeft /></button>
-        <strong>{{ drama.title }}</strong><span>{{ local ? `离线 · 第 ${current.index} 集` : episode }}</span>
-        <div class="space" />
-        <button v-if="canDanmaku" title="弹幕设置" :aria-expanded="panel === 'danmaku'" :disabled="casting" @click="panel = panel === 'danmaku' ? undefined : 'danmaku'"><MessageSquare />弹幕{{ prefs.danmaku ? '开' : '关' }}</button>
-        <button v-if="!local && source?.available" title="局域网投屏" :aria-expanded="panel === 'cast'" :disabled="!plan || busy || casting" @click="panel = panel === 'cast' ? undefined : 'cast'"><Cast />投屏</button>
-      </header>
-      <div v-if="panel === 'danmaku' && canDanmaku && !feedMode" class="options">
+      <div v-if="!locked && panel === 'preferences'" class="options preferences" aria-label="播放设置">
+        <label v-if="!local && plan?.qualities?.length">清晰度
+          <select aria-label="清晰度" :disabled="busy" :value="displayQuality" @change="changeQuality(+($event.target as HTMLSelectElement).value)">
+            <option :value="0">自动{{ plan.quality ? ` · ${plan.quality}p` : '' }}</option>
+            <option v-for="q in plan.qualities.filter(n => n > 0)" :key="q" :value="q">{{ q }}p</option>
+          </select>
+        </label>
+        <label>播放倍速<select v-model.number="prefs.speed" aria-label="播放倍速" @change="prefer('speed')"><option v-for="s in speeds" :key="s" :value="s">{{ s }}×</option></select></label>
+        <div class="preference-actions">
+          <button v-if="!local && plan && plan.routeCount > 1" :disabled="busy || plan.routeIndex + 1 >= plan.routeCount" title="切换到下一条线路" @click="failed(generation)">线路 {{ plan.routeIndex + 1 }}/{{ plan.routeCount }}</button>
+          <button v-if="canDanmaku" title="弹幕设置" @click="panel = 'danmaku'"><MessageSquare />弹幕{{ prefs.danmaku ? '开' : '关' }}</button>
+          <button v-if="!local && source?.available" title="局域网投屏" :disabled="!plan || busy" @click="panel = 'cast'"><Cast />投屏</button>
+        </div>
+      </div>
+      <div v-if="!locked && panel === 'danmaku' && canDanmaku && !feedMode" class="options">
         <label>显示弹幕<input v-model="prefs.danmaku" type="checkbox" @change="prefer('danmaku')" /></label>
         <label>字号 {{ prefs.danmakuSize }} px<input v-model.number="prefs.danmakuSize" type="range" min="12" max="36" @change="prefer('danmakuSize')" /></label>
         <label>不透明度 {{ Math.round(prefs.danmakuOpacity * 100) }}%<input v-model.number="prefs.danmakuOpacity" type="range" min="0" max="1" step="0.05" @change="prefer('danmakuOpacity')" /></label>
         <button @click="panel = undefined">完成</button>
       </div>
-      <CastPanel v-if="panel === 'cast' && !feedMode" class="options" :episode="current" :quality="quality" :position="position" :duration="duration"
-        @start="casting = true; video?.pause()" @position="remotePosition" @close="endCast" />
+      <CastPanel v-if="!locked && panel === 'cast' && !feedMode" class="options" :episode="current" :quality="quality" :position="position" :duration="duration"
+        @start="cancelScrub(); casting = true; video?.pause()" @position="remotePosition" @close="endCast" />
       <div v-if="error" class="failure" role="status">
         <VideoOff :size="38" />
         <strong>{{ error }}</strong>
-        <div class="actions">
+        <div v-if="!locked" class="actions">
           <button v-if="chapter" @click="select(index, position, true)"><RefreshCw />重新加载</button>
           <button v-if="challenge && source && needsVerification(source.id)" class="accent" @click="verifySource = source.id"><ShieldCheck />验证 SupJav 官网</button>
           <button v-if="official" class="accent" @click="openOfficial"><ExternalLink />在红果观看</button>
         </div>
       </div>
       <LoaderCircle v-else-if="busy" class="spinner" :size="40" aria-label="正在加载" />
-      <button v-else-if="!playing && !casting" class="resume" title="播放" @click="toggle"><Play fill="currentColor" :size="32" /></button>
+      <button v-else-if="!locked && !playing && !casting" class="resume" title="播放" @click="toggle"><Play fill="currentColor" :size="32" /></button>
       <output v-if="notice" role="status">{{ notice }}</output>
-      <footer v-if="!casting && !feedMode">
-        <div class="play-options">
-          <button v-if="!local && plan && plan.routeCount > 1" class="line" :disabled="busy || plan.routeIndex + 1 >= plan.routeCount" title="切换到下一条线路" @click="failed(generation)">线路 {{ plan.routeIndex + 1 }}/{{ plan.routeCount }}</button>
-          <select v-if="!local && plan?.qualities?.length" aria-label="清晰度" :disabled="busy" :value="displayQuality" @change="changeQuality(+($event.target as HTMLSelectElement).value)">
-            <option :value="0">自动{{ plan.quality ? ` · ${plan.quality}p` : '' }}</option>
-            <option v-for="q in plan.qualities.filter(n => n > 0)" :key="q" :value="q">{{ q }}p</option>
-          </select>
-          <select v-model.number="prefs.speed" aria-label="播放倍速" @change="prefer('speed')"><option v-for="s in speeds" :key="s" :value="s">{{ s }}×</option></select>
-        </div>
-        <input type="range" aria-label="播放进度" :disabled="!duration || !!error" :max="duration || 1" :value="position" :style="{ '--fill': `${duration ? position / duration * 100 : 0}%` }" @input="seek(+($event.target as HTMLInputElement).value)" />
+      <footer v-if="!locked && !casting">
+        <input class="progress" type="range" min="0" :max="duration || 1" :value="shownPosition" aria-label="播放进度"
+          :disabled="!canSeek" :aria-valuetext="time(shownPosition)" :style="{ '--fill': `${duration ? shownPosition / duration * 100 : 0}%`, '--thumb-size': `${seekThumbSize}px` }"
+          @pointerdown="startScrub" @pointermove="moveScrub" @pointerup="finishScrub" @pointercancel="cancelScrub"
+          @lostpointercapture="cancelScrub" @blur="cancelScrub()" @input="seekInput" />
         <div class="bar">
-          <button :disabled="index <= 1" title="上一集 (P)" @click="select(index - 1)"><SkipBack /></button>
-          <button :disabled="!!error" :title="playing ? '暂停 (空格)' : '播放 (空格)'" @click="toggle"><component :is="playing ? Pause : Play" fill="currentColor" /></button>
-          <button :disabled="index >= chapters.length" title="下一集 (N)" @click="select(index + 1)"><SkipForward /></button>
-          <time>{{ time(position) }} <span>/ {{ time(duration) }}</span></time>
-          <div class="space" />
-          <button title="静音 (M)" @click="mute"><component :is="muted ? VolumeX : Volume2" /></button>
-          <input class="volume" type="range" aria-label="音量" max="1" step="0.01" :value="muted ? 0 : volume" :style="{ '--fill': `${muted ? 0 : volume * 100}%` }" @input="changeVolume(+($event.target as HTMLInputElement).value)" />
-          <button v-if="!local" title="选集" :aria-expanded="rail" @click="toggleRail"><ListVideo /></button>
-          <button v-if="feedCapable" title="进入刷剧模式" @click="enterFeed"><Smartphone /></button>
-          <button title="全屏 (F)" @click="fullscreen"><component :is="full ? Minimize : Maximize" /></button>
-        </div>
-      </footer>
-      <footer v-if="!casting && feedMode" class="feed-foot">
-        <input class="feed-progress" type="range" aria-label="播放进度" :disabled="!duration || !!error" :max="duration || 1" :value="position" :style="{ '--fill': `${duration ? position / duration * 100 : 0}%` }" @input="seek(+($event.target as HTMLInputElement).value)" />
-        <div class="bar">
-          <button :disabled="!!error" :title="playing ? '暂停 (空格)' : '播放 (空格)'" @click="toggle"><component :is="playing ? Pause : Play" fill="currentColor" /></button>
-          <span class="feed-count">第 {{ index }} / {{ chapters.length }} 集</span>
-          <div class="space" />
-          <button title="静音 (M)" @click="mute"><component :is="muted ? VolumeX : Volume2" /></button>
-          <button title="全屏 (F)" @click="fullscreen"><component :is="full ? Minimize : Maximize" /></button>
-          <button title="退出刷剧模式" @click="exitFeed"><Monitor />退出刷剧</button>
+          <div class="control-group" role="group" aria-label="播放操作">
+            <button class="skip-time" :disabled="!canSeek" title="后退 10 秒" aria-label="后退 10 秒" @click="skip(-10000)"><RotateCcw /><span aria-hidden="true">10</span></button>
+            <button :disabled="!plan || !!error" :title="playing ? '暂停 (空格)' : '播放 (空格)'" @click="toggle"><component :is="playing ? Pause : Play" fill="currentColor" /></button>
+            <button class="skip-time" :disabled="!canSeek" title="快进 10 秒" aria-label="快进 10 秒" @click="skip(10000)"><RotateCw /><span aria-hidden="true">10</span></button>
+            <time :class="{ preview: scrub }">{{ time(shownPosition) }} <span>/ {{ time(duration) }}</span></time>
+          </div>
+          <div v-if="!feedMode && !local" class="control-group" role="group" aria-label="分集">
+            <button :disabled="index <= 1" title="上一集 (P)" @click="select(index - 1)"><SkipBack /></button>
+            <button :disabled="index >= chapters.length" title="下一集 (N)" @click="select(index + 1)"><SkipForward /></button>
+            <button title="选集" :aria-expanded="rail" @click="toggleRail"><ListVideo /></button>
+          </div>
+          <div class="control-group viewing" role="group" aria-label="观看控制">
+            <button title="静音 (M)" @click="mute"><component :is="muted ? VolumeX : Volume2" /></button>
+            <input v-if="!feedMode" class="volume" type="range" aria-label="音量" max="1" step="0.01" :value="muted ? 0 : volume" :style="{ '--fill': `${muted ? 0 : volume * 100}%` }" @input="changeVolume(+($event.target as HTMLInputElement).value)" />
+            <button v-if="!feedMode" title="播放设置" :aria-expanded="!!panel" @click="panel = panel ? undefined : 'preferences'"><Settings2 /></button>
+            <button v-if="feedMode" title="退出刷剧模式" @click="exitFeed"><Monitor /></button>
+            <button v-else-if="feedCapable" title="进入刷剧模式" @click="enterFeed"><Smartphone /></button>
+            <button :title="full ? '退出全屏 (F)' : '全屏 (F)'" @click="fullscreen"><component :is="full ? Minimize : Maximize" /></button>
+            <button ref="lockControl" title="锁定播放控件" :disabled="!!verifySource" @click="lock"><LockKeyhole /></button>
+          </div>
         </div>
       </footer>
     </main>
-    <aside v-if="rail && !casting && !feedMode">
+    <aside v-if="!locked && rail && !casting && !feedMode">
       <div class="rail-title"><strong>选集</strong><span>共 {{ chapters.length }} 集</span><button title="收起选集" @click="toggleRail"><ListVideo /></button></div>
       <nav aria-label="剧集列表">
         <button v-for="(item, i) in chapters" :key="item.id" :aria-current="index === i + 1" :title="item.title" @click="select(i + 1)">
@@ -543,46 +636,54 @@ onBeforeUnmount(() => {
 .cinema { --accent:#edb481; display:flex; height:100%; width:100%; position:relative; background:#171613; color:#f4ece1; outline:none; container-type:inline-size; font:1rem/1.5 system-ui,sans-serif; text-align:left; }
 .cinema * { box-sizing:border-box; }
 .cinema.feed { justify-content:center; background:#08090b; }
+.cinema.locked { touch-action:none; }
 .stage { flex:1; min-width:0; background:#060708; display:grid; place-items:center; position:relative; overflow:hidden; container-type:inline-size; }
 .cinema.feed .stage { flex:0 1 480px; width:min(480px,100%); max-width:480px; background:#000; }
 .feed-head strong { flex:1; min-width:0; }
-.feed-head .feed-episode { max-width:none; color:#b7b8bf; white-space:nowrap; }
-.feed-foot { padding-top:18px; }
-.feed-foot .bar { gap:6px; }
-.feed-progress { margin-bottom:8px; opacity:.9; }
-.feed-count { color:#b7b8bf; font-size:13px; white-space:nowrap; }
+.feed-head .feed-episode { display:block; max-width:none; color:#b7b8bf; white-space:nowrap; }
 video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
-header,footer { position:absolute; inset-inline:0; padding:20px 26px; transition:opacity .22s; }
-header,.bar,.actions,.rail-title { display:flex; align-items:center; gap:10px; }
-header { top:0; padding-bottom:50px; background:linear-gradient(#000c,transparent); pointer-events:none; }
-header button { pointer-events:auto; flex:none; gap:5px; white-space:nowrap }
-header button[aria-expanded=true] { color:var(--accent) }
+header,footer { position:absolute; inset-inline:0; padding:18px 22px; transition:opacity .22s; }
+header,.bar,.control-group,.actions,.rail-title { display:flex; align-items:center; gap:8px; }
+header { top:0; padding-bottom:42px; background:linear-gradient(#000c,transparent); pointer-events:none; }
+header button { pointer-events:auto; flex:none; }
+button[aria-expanded=true] { color:var(--accent); }
 .options { position:absolute; top:72px; right:16px; z-index:4; width:min(340px,calc(100% - 32px)); max-height:calc(100% - 84px); overflow:auto; border-radius:16px; background:#202127f7; box-shadow:0 10px 40px #0006; padding:18px; color-scheme:dark }
-.options label { display:flex; justify-content:space-between; align-items:center; margin-bottom:15px }
+.options label { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:15px }
 .options input { width:auto; appearance:auto; background:none; margin:0; flex-shrink:1; min-width:0 }
 .options input[type=checkbox] { width:20px }
-.play-options { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; margin-bottom:6px }
-select,.line { border:1px solid #ffffff1f; color:#fff7ec; background:#201d1bd9; padding:5px 9px; border-radius:7px; cursor:pointer; color-scheme:dark }
-.line:focus-visible,select:focus-visible { outline-color:var(--accent) }
+.preferences label:last-child { margin-bottom:0; }
+.preference-actions { display:flex; flex-wrap:wrap; gap:4px; }
+.preference-actions svg { width:18px; }
+select { border:1px solid #ffffff1f; color:#fff7ec; background:#201d1bd9; padding:5px 9px; border-radius:7px; cursor:pointer; color-scheme:dark }
+.cinema :is(button,select,input):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 strong { font-size:18px; }
 header strong,header span,nav b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 header span { max-width:45%; }
 span,small { color:#b7b8bf; }
 footer { bottom:0; padding-top:22px; background:linear-gradient(transparent,#000e); pointer-events:none }
+.bar { flex-wrap:wrap; gap:4px 12px; }
+.control-group { gap:2px; }
+.control-group button { min-width:34px; min-height:36px; padding:6px; }
+.control-group button svg { width:20px; height:20px; }
+.viewing { margin-left:auto; }
+.skip-time { position:relative; }
+.skip-time span { position:absolute; inset:16px 0 auto; font-size:8px; font-weight:700; line-height:1; color:inherit; pointer-events:none; }
 footer :is(button,input,select) { pointer-events:auto }
-.idle footer :is(button,input,select) { pointer-events:none }
+.idle footer :is(button,input,select),.idle header button { pointer-events:none }
 .idle { cursor:none; }
 .idle header,.idle footer { opacity:0; pointer-events:none; }
-.idle :focus-visible { outline:2px solid var(--accent); }
-.idle:has(:focus-visible) :is(header,footer) { opacity:1; pointer-events:auto; }
+.idle:has(:focus-visible) :is(header,footer) { opacity:1; }
 button { color:inherit; background:none; border:none; font:inherit; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:9px; padding:8px; border-radius:10px; transition:background .18s,color .18s; }
 button:hover:enabled { background:#ffffff19; color:var(--accent); }
 button:disabled { opacity:.32; cursor:default; }
-.space { flex:1; }
-time { font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+time { margin-left:4px; font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+time.preview { color:var(--accent); }
 input { display:block; width:100%; height:22px; cursor:pointer; margin:0 0 6px; appearance:none; background:linear-gradient(to right,var(--accent) var(--fill),#ffffff50 var(--fill)) center/100% 4px no-repeat; }
-input[type=range]::-webkit-slider-thumb { appearance:none; width:12px; height:12px; border-radius:50%; background:white; }
-.volume { width:80px; margin:0 12px 0 0; }
+input[type=range]::-webkit-slider-thumb { appearance:none; width:var(--thumb-size,12px); height:var(--thumb-size,12px); border-radius:50%; background:white; }
+.progress { touch-action:none; }
+.volume { width:76px; margin:0 4px 0 0; }
+.unlock { position:absolute; top:16px; right:16px; z-index:5; padding:10px 14px; background:#202127f5; }
+.unlock:hover:enabled { background:#292a30; }
 .resume,.spinner,.failure,output { position:relative; }
 .resume { border-radius:50%; background:#16171bbf; padding:22px; }
 .spinner { animation:spin .9s linear infinite; color:var(--accent); pointer-events:none; }
@@ -600,8 +701,9 @@ nav button { justify-content:start; width:100%; padding:14px; gap:14px; margin-b
 nav b { font-weight:500; }
 nav small,nav svg { flex:none; width:20px; font-variant-numeric:tabular-nums; }
 nav [aria-current=true] { background:#edb48125; color:var(--accent); }
-@container (max-width:820px) { aside { position:absolute; inset:0 0 0 auto; z-index:3; box-shadow:-12px 0 32px #0007; max-width:90%; } }
-@container (max-width:600px) { .volume { display:none; } .bar { gap:1px; } header,footer { padding-inline:10px; } button { padding:5px; } }
-@container (max-width:480px) { header span { display:none } header { gap:4px } }
-@container (max-width:380px) { time span,.bar button:first-child { display:none; } }
+@container (max-width:820px) { aside { position:absolute; inset:0 0 112px auto; z-index:3; box-shadow:-12px 0 32px #0007; max-width:90%; } }
+@container (max-width:480px) { aside { bottom:148px; } }
+@container (max-width:600px) { .volume { display:none; } header,footer { padding-inline:10px; } }
+@container (max-width:480px) { header span { display:none; } header { gap:4px; } }
+@container (max-width:380px) { time span { display:none; } }
 </style>

@@ -307,10 +307,25 @@ func TestEngineCatalogInstallUpdateDisableUninstall(t *testing.T) {
 			t.Fatalf("bundled source %s missing from catalog: %+v", id, view)
 		}
 	}
-	if _, err := e.Preview(ctx, OfficialRepoID, "demo"); err != nil {
+	preview, err := e.Preview(ctx, OfficialRepoID, "demo")
+	if err != nil {
 		t.Fatalf("preview: %v", err)
 	}
-	inst, err := e.Install(ctx, OfficialRepoID, "demo")
+	changed := preview
+	changed.ManifestDigest = digestOf([]byte("another manifest"))
+	if _, err := e.InstallConfirmed(ctx, OfficialRepoID, "demo", changed); err == nil {
+		t.Fatal("installed a manifest that was not confirmed")
+	}
+	if err := e.SetRepositoryEnabled(OfficialRepoID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.InstallConfirmed(ctx, OfficialRepoID, "demo", preview); err == nil {
+		t.Fatal("installed after the repository was disabled")
+	}
+	if err := e.SetRepositoryEnabled(OfficialRepoID, true); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := e.InstallConfirmed(ctx, OfficialRepoID, "demo", preview)
 	if err != nil || !inst.Enabled || inst.Version != "1.0.0" {
 		t.Fatalf("install = %+v, %v", inst, err)
 	}

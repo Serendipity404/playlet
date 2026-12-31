@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { ArrowRight, Eye, EyeOff, KeyRound, UserRound, LoaderCircle } from 'lucide-vue-next'
 import { call, channelLabel, CoreError, init, setSession } from './services/core'
 import { message } from './services/request'
+import { appRelease } from './services/appRelease'
 import type { User } from './services/media'
 import LoadState from './components/LoadState.vue'
 import Workspace from './views/Workspace.vue'
@@ -31,6 +32,7 @@ async function start() {
   try {
     first.value = register.value = !(await init()).hasUsers
     initialized.value = true
+    void appRelease.check()
     if (!first.value) {
       const restored = await call<LoginResult | null>('restoreSession')
       if (restored) enter(restored)
@@ -84,11 +86,11 @@ async function logout() {
       <div><h2>天光之间</h2><p>Playlet 放映室 · 原创无声短片</p></div>
     </div>
     <div class="auth-body">
-      <div v-if="!ready">
-        <LoadState :loading="!error" :error="error" @retry="start" />
+      <div v-if="!ready" class="auth-start">
+        <LoadState :loading="!error" loading-text="正在打开 Playlet…" :error="error" @retry="start" />
         <button v-if="error && initialized" class="pl-link" type="button" @click="ready = true; error = ''">使用密码登录</button>
       </div>
-      <form v-else @submit.prevent="submit">
+      <form v-else :aria-busy="busy" @submit.prevent="submit">
         <img class="auth-mark" src="/mark.svg" alt="Playlet" width="44" height="44" />
         <h1>{{ register ? '创建本地账号' : '登录' }} <span class="pl-tag">{{ channelLabel }}</span></h1>
         <p>{{ first ? '首个账号将成为这台设备的管理员。' : '收藏、追剧和观看进度保存在这台设备上。' }}</p>
@@ -98,8 +100,11 @@ async function logout() {
         <div class="auth-input"><KeyRound /><input id="password" v-model="password" required minlength="8" maxlength="128" :type="visible ? 'text' : 'password'" :autocomplete="register ? 'new-password' : 'current-password'" placeholder="8 至 128 个字符" />
           <button type="button" class="pl-icon" :aria-label="visible ? '隐藏密码' : '显示密码'" @click="visible = !visible"><EyeOff v-if="visible" /><Eye v-else /></button>
         </div>
-        <div v-if="error || accountNotice" role="alert" class="auth-error">{{ error || accountNotice }}</div>
-        <button class="pl-primary" :disabled="busy || !name.trim()"><LoaderCircle v-if="busy" class="pl-spin" />{{ register ? '注册并进入' : '登录' }}<ArrowRight /></button>
+        <div v-if="error" role="alert" class="auth-error">{{ error }}</div>
+        <div v-else-if="accountNotice" role="status" class="auth-error">{{ accountNotice }}</div>
+        <button class="pl-primary" :disabled="busy || !name.trim()">
+          <LoaderCircle v-if="busy" class="pl-spin" aria-hidden="true" />{{ busy ? (register ? '正在注册…' : '正在登录…') : register ? '注册并进入' : '登录' }}<ArrowRight v-if="!busy" aria-hidden="true" />
+        </button>
         <button v-if="!first" class="pl-link" type="button" :disabled="busy" @click="register = !register; password = error = ''; visible = false">{{ register ? '已有账号，返回登录' : '创建本地账号' }}</button>
       </form>
     </div>
@@ -111,16 +116,17 @@ async function logout() {
 .auth-art { display:flex; flex-direction:column; justify-content:space-between; padding:clamp(30px,5vw,74px); background:linear-gradient(180deg,#21172d77,transparent 45%,#181418ed),url('/cloud.jpg') 60% center/cover; color:#fff7ec }
 .auth-art h2 { font:700 clamp(2.4rem,5vw,4.85rem)/1.17 var(--serif); letter-spacing:.055em; margin:0 }
 .auth-body { display:grid; place-items:center; padding:36px }
-form { width:min(100%,350px) }
+form,.auth-start { width:min(100%,350px) }
 .auth-mark { display:none }
 h1 { margin:0 0 12px; font-size:2rem }
 form p { margin:0 0 32px; color:var(--muted); line-height:1.7 }
 label { display:block; margin:20px 0 9px; font-weight:600 }
 .auth-input { display:flex; align-items:center; gap:12px; padding:0 12px 0 16px; height:48px; color:var(--muted); background:var(--panel); border:1px solid var(--line); border-radius:12px }
 .auth-input:focus-within { border-color:var(--accent) }
+.auth-input:has(input:focus-visible) { outline:2px solid var(--accent); outline-offset:2px }
 input { flex:1; width:0; color:var(--fg); background:none; border:0; outline:none }
 .auth-error { margin-top:14px; color:var(--accent); overflow-wrap:anywhere }
 .pl-primary { margin-top:28px; width:100%; height:46px }
 .pl-link { margin:20px auto 0; display:flex }
-@media(max-width:760px) { .pl-auth { display:block } .auth-art { display:none } .auth-body { min-height:100%; padding:24px } .auth-mark { display:block; margin-bottom:20px } }
+@media(max-width:760px) { .pl-auth { display:block } .auth-art { display:none } .auth-body { min-height:100%; padding:clamp(16px,5vw,24px) } .auth-mark { display:block; margin-bottom:20px } }
 </style>

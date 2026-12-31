@@ -18,6 +18,7 @@ export interface ModuleInfo {
   installedVersion?: string
   disabled?: boolean
   sha256?: string
+  manifestSha256?: string
   hosts?: string[]
   error?: string
 }
@@ -46,7 +47,11 @@ export interface ModulePreview extends ModuleInfo {
   changelog?: string
   previous?: string
 }
-export type BatchStatus = 'install' | 'update' | 'skip'
+export type BatchStatus = 'install' | 'update' | 'enable' | 'skip'
+
+export function batchKey(item: ModuleInfo) {
+  return `${item.repositoryId ?? ''}/${item.id}`
+}
 
 export function moduleStore(refresh = false) {
   return call<ModuleStore>('moduleStore', refresh ? { refresh: true } : {})
@@ -159,30 +164,48 @@ export function planModules(items: ModuleInfo[]) {
     const current = item.installedVersion
     const updateAvailable = item.updateAvailable === true ||
       (installed && !!current && isNewer(item.version, current))
-    const status: BatchStatus = !installed ? 'install' : updateAvailable ? 'update' : 'skip'
-    return { ...item, current, status }
+    const enable = installed && item.disabled === true
+    const status: BatchStatus = !installed ? 'install' : updateAvailable ? 'update' : enable ? 'enable' : 'skip'
+    return { ...item, current, status, enable }
   })
 }
 
 export async function installModules(plan: ReturnType<typeof planModules>, progress: (text: string) => void) {
-  const pending = plan.filter(item => item.status !== 'skip')
-  const result = { installed: 0, updated: 0, skipped: plan.length - pending.length, failed: [] as string[] }
+  const pending = plan.filter((item): item is typeof item & { status: Exclude<BatchStatus, 'skip'> } => item.status !== 'skip')
+  const result = { installed: 0, updated: 0, enabled: 0, skipped: plan.length - pending.length, completed: [] as string[], failed: [] as { key: string; text: string }[] }
   for (const [i, item] of pending.entries()) {
     progress(`正在处理 ${item.name || item.id}（${i + 1}/${pending.length}）…`)
     try {
-      const preview = await prepareModule(item)
-      if (preview.id !== item.id || preview.version !== item.version || preview.adult !== item.adult) {
-        throw new Error('模块信息已变化，请刷新索引后重新确认')
+      if (item.status === 'install' || item.status === 'update') {
+        const preview = await prepareModule(item)
+        if (batchKey(preview) !== batchKey(item) || preview.version !== item.version || !!preview.adult !== !!item.adult ||
+          (item.sha256 && preview.sha256 !== item.sha256) || (item.manifestSha256 && preview.manifestSha256 !== item.manifestSha256) ||
+          !samePermissions(item.hosts, preview.hosts) || !samePermissions(item.capabilities, preview.capabilities)) {
+          throw new Error('模块信息已变化，请刷新索引后重新确认')
+        }
+        if (!preview.token) throw new Error('模块预览缺少安装令牌')
+        await installModule(preview.token)
+        if (item.status === 'update') result.updated++
+        else result.installed++
       }
-      if (!preview.token) throw new Error('模块预览缺少安装令牌')
-      await installModule(preview.token)
-      if (item.status === 'update') result.updated++
-      else result.installed++
+      if (item.enable) {
+        await call('enableModule', {
+          ...moduleRequest(item), adult: !!item.adult,
+          version: item.status === 'update' ? item.version : item.current,
+        })
+        result.enabled++
+      }
+      const actions = { install: '已安装并启用', update: item.enable ? '已更新并启用' : '已更新', enable: '已启用' }
+      result.completed.push(`${item.name || item.id} · ${actions[item.status]}`)
     } catch (cause) {
-      result.failed.push(`${item.name || item.id}（${message(cause)}）`)
+      result.failed.push({ key: batchKey(item), text: `${item.name || item.id}（${message(cause)}）` })
     }
   }
   return result
+}
+
+function samePermissions(expected: string[] = [], actual: string[] = []) {
+  return JSON.stringify([...expected].sort()) === JSON.stringify([...actual].sort())
 }
 
 export interface CustomSource { id: string; name: string; endpoint: string }

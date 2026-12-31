@@ -59,6 +59,8 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
   }
 
   late double _speed = _bounded('speed', 1, .25, 4);
+  late double _volume =
+      _library.defaultVolume(restricted: _source?['adult'] == true) / 100;
   late double _opacity = _bounded('danmakuOpacity', .9, 0, 1);
   late double _size = _bounded('danmakuSize', 18, 12, 36);
   late bool _comments = _preference('danmaku') != false;
@@ -77,6 +79,8 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
   bool _finished = false;
   Json? _preloaded;
   int _preloadedIndex = 0;
+  int _preloadRequest = 0;
+  int? _preloadPendingIndex;
   bool get _hasComments =>
       !widget.offline &&
       (_plan?['session'] ?? '') != '' &&
@@ -99,6 +103,9 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
   bool _challenge = false;
   bool _switching = false;
   bool _visible = true;
+  bool _locked = false;
+  bool _panelOpen = false;
+  final _unlockFocus = FocusNode();
   bool _fullscreen = false;
   bool _closed = false;
   bool _pendingPlay = false;
@@ -192,6 +199,8 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
   }
 
   void _dropPreload() {
+    _preloadRequest++;
+    _preloadPendingIndex = null;
     final plan = _preloaded;
     _preloaded = null;
     _preloadedIndex = 0;
@@ -292,15 +301,17 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
       if (id != _generation) return;
       if (_speed != 1) await video.setPlaybackSpeed(_speed);
       if (id != _generation) return;
+      await video.setVolume(_volume);
+      if (id != _generation) return;
       video.addListener(_changed);
       setState(() {
         _duration = duration;
         _switching = false;
         _finished = false;
       });
-      if (_feedMode) _preloadNext(id);
       if (!_autoPlay) {
         if (id == _generation && _feedMode) {
+          _preloadNext(id);
           setState(() => _visible = true);
         }
         return;
@@ -311,6 +322,7 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
         await video.play();
         if (id == _generation) {
           if (_feedMode) {
+            _preloadNext(id);
             _hide?.cancel();
             if (!_finished && !video.value.isCompleted) {
               setState(() => _visible = false);
@@ -353,8 +365,10 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
       return;
     }
     final next = _index + 1;
-    if (_preloadedIndex == next && _preloaded != null) return;
+    if (_preloadedIndex == next || _preloadPendingIndex == next) return;
     _dropPreload();
+    final request = _preloadRequest;
+    _preloadPendingIndex = next;
     _library.bridge
         .call('resolve', {
           'drama': widget.drama,
@@ -369,6 +383,7 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
               !mounted ||
               _closed ||
               id != _generation ||
+              request != _preloadRequest ||
               !_feedMode ||
               _preloaded != null ||
               _index + 1 != next) {
@@ -378,7 +393,10 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
           _preloaded = plan;
           _preloadedIndex = next;
         })
-        .catchError((Object _) {});
+        .catchError((Object _) {})
+        .whenComplete(() {
+          if (request == _preloadRequest) _preloadPendingIndex = null;
+        });
   }
 
   void _fail(int id, [String? reason]) {
@@ -442,10 +460,132 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
     _hide?.cancel();
     setState(() => _visible = true);
     _hide = Timer(const Duration(seconds: 3), () {
-      if (_video?.value.isPlaying == true && _scrub == null) {
+      if (_video?.value.isPlaying == true && _scrub == null && !_panelOpen) {
         setState(() => _visible = false);
       }
     });
+  }
+
+  void _lock(bool locked) {
+    _hide?.cancel();
+    setState(() {
+      _locked = locked;
+      _visible = !locked;
+    });
+    if (locked) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _locked) _unlockFocus.requestFocus();
+      });
+    } else {
+      _reveal();
+    }
+  }
+
+  Future<void> _showOptions() async {
+    _hide?.cancel();
+    _panelOpen = true;
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('播放设置', style: Theme.of(context).textTheme.titleLarge),
+              StatefulBuilder(
+                builder: (context, update) => ListTile(
+                  leading: const Icon(Icons.volume_up_outlined),
+                  title: Text('本次播放音量 · ${(_volume * 100).round()}%'),
+                  subtitle: Slider(
+                    value: _volume,
+                    divisions: 100,
+                    semanticFormatterCallback: (value) =>
+                        '本次播放音量 ${(value * 100).round()}%',
+                    onChanged: (value) {
+                      update(() => _volume = value);
+                      _applyVolume();
+                    },
+                  ),
+                ),
+              ),
+              if (_hasComments)
+                ListTile(
+                  leading: Icon(
+                    _comments
+                        ? Icons.subtitles_rounded
+                        : Icons.subtitles_off_outlined,
+                  ),
+                  title: const Text('弹幕设置'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _commentSettings(this.context);
+                  },
+                ),
+              if (_canCast)
+                ListTile(
+                  leading: const Icon(Icons.cast_rounded),
+                  title: const Text('投屏'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _cast(this.context);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    _panelOpen = false;
+    if (mounted && !_closed) _reveal();
+  }
+
+  Future<void> _showEpisodes() async {
+    _hide?.cancel();
+    _panelOpen = true;
+    final episode = await showModalBottomSheet<int>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '选集 · 共 ${widget.chapters.length} 集',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 8),
+          Flexible(
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: widget.chapters.length,
+              itemBuilder: (context, index) => ListTile(
+                selected: index + 1 == _index,
+                leading: Text('${index + 1}'),
+                title: Text(
+                  '${widget.chapters[index]['title'] ?? '第 ${index + 1} 集'}',
+                ),
+                onTap: () => Navigator.pop(context, index),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    _panelOpen = false;
+    if (!mounted || _closed) return;
+    if (episode != null) _pages.jumpToPage(episode);
+    _reveal();
+  }
+
+  void _tapVideo(bool ready) {
+    if (ready && !_failed && (_visible || _video?.value.isPlaying != true)) {
+      _toggle();
+    } else {
+      _reveal();
+    }
   }
 
   Future<void> _toggle() async {
@@ -501,6 +641,18 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
     _position = position;
     _quality = quality;
     _select(_index, retry: true);
+  }
+
+  Future<void> _applyVolume() async {
+    final video = _video;
+    if (video?.value.isInitialized != true) return;
+    try {
+      await video!.setVolume(_volume);
+    } catch (_) {
+      if (mounted && !_closed && video == _video) {
+        feedbackMessage(context, '当前视频的音量调整失败');
+      }
+    }
   }
 
   Future<void> _changeSpeed(double speed) async {
@@ -637,34 +789,37 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
     if (mounted && !_closed) _reveal();
   }
 
-  Widget _options() => Builder(
-    builder: (context) {
-      final qualities = _qualities;
-      final route = number(_plan?['routeIndex']) + 1;
-      final routeCount = number(_plan?['routeCount']);
-      final actual = number(_plan?['quality']);
-      final selected = _quality == 0
-          ? 0
-          : (qualities.contains(actual) ? actual : _quality);
-      final label = _quality == 0
-          ? (actual > 0 ? '自动 · ${actual}P' : '清晰度')
-          : (actual > 0 ? '${actual}P' : '${_quality}P');
-      return Align(
-        alignment: Alignment.centerRight,
+  bool get _canCast =>
+      !widget.offline && _source?['cast'] != false && _plan?['cast'] != false;
+
+  Widget _shortcuts() {
+    final qualities = _qualities;
+    final route = number(_plan?['routeIndex']) + 1;
+    final routeCount = number(_plan?['routeCount']);
+    final actual = number(_plan?['quality']);
+    final selected = _quality == 0
+        ? 0
+        : (qualities.contains(actual) ? actual : _quality);
+    final label = _quality == 0
+        ? (actual > 0 ? '自动 · ${actual}P' : '清晰度')
+        : (actual > 0 ? '${actual}P' : '${_quality}P');
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
         child: Wrap(
           alignment: WrapAlignment.end,
           crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 6,
           children: [
-            if (routeCount > 1 && !widget.offline)
-              TextButton(
-                onPressed: route < routeCount ? () => _fail(_generation) : null,
-                child: Text('线路 $route/$routeCount'),
-              ),
             if (qualities.isNotEmpty)
               PopupMenuButton<int>(
                 tooltip: '清晰度',
                 initialValue: selected,
-                onSelected: _changeQuality,
+                onSelected: (quality) {
+                  _reveal();
+                  _changeQuality(quality);
+                },
                 onOpened: () => _hide?.cancel(),
                 onCanceled: _reveal,
                 itemBuilder: (_) => [
@@ -675,15 +830,21 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
                       child: Text(q == 0 ? '自动' : '${q}P'),
                     ),
                 ],
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(label),
-                ),
+                child: _shortcutLabel(label),
+              ),
+            if (routeCount > 1 && !widget.offline)
+              TextButton(
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: route < routeCount ? () => _fail(_generation) : null,
+                child: Text('线路 $route/$routeCount'),
               ),
             PopupMenuButton<double>(
               tooltip: '播放倍速',
               initialValue: _speed,
-              onSelected: _changeSpeed,
+              onSelected: (speed) {
+                _reveal();
+                _changeSpeed(speed);
+              },
               onOpened: () => _hide?.cancel(),
               onCanceled: _reveal,
               itemBuilder: (_) => [
@@ -704,33 +865,26 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
                     child: Text('$speed×'),
                   ),
               ],
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(_speed == 1 ? '倍速' : '$_speed×'),
-              ),
+              child: _shortcutLabel(_speed == 1 ? '1×' : '$_speed×'),
             ),
-            if (_hasComments)
-              IconButton(
-                tooltip: '弹幕设置',
-                onPressed: () => _commentSettings(context),
-                icon: Icon(
-                  _comments
-                      ? Icons.subtitles_rounded
-                      : Icons.subtitles_off_outlined,
-                ),
-              ),
-            if (!widget.offline &&
-                _source?['cast'] != false &&
-                _plan?['cast'] != false)
-              IconButton(
-                tooltip: '投屏',
-                onPressed: () => _cast(context),
-                icon: const Icon(Icons.cast_rounded),
-              ),
           ],
         ),
-      );
-    },
+      ),
+    );
+  }
+
+  Widget _shortcutLabel(String label) => ConstrainedBox(
+    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label),
+          const Icon(Icons.arrow_drop_down_rounded, size: 16),
+        ],
+      ),
+    ),
   );
 
   void _applySystemUi() {
@@ -749,6 +903,9 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
   }
 
   void _setFullscreen(bool full) {
+    if (full && _feedMode) {
+      _switchFeedMode(false);
+    }
     setState(() => _fullscreen = full);
     _applySystemUi();
     _reveal();
@@ -789,14 +946,15 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
   @override
   void dispose() {
     _close();
+    _unlockFocus.dispose();
     _pages.dispose();
     super.dispose();
   }
 
   Uri? get _official {
     final page = _chapter['pageUrl'];
+    if (page is! String) return null;
     if (widget.drama['source'] != 'hongguo' ||
-        page is! String ||
         !page.startsWith(hongguoOrigin) ||
         !RegExp(r'^/player/[0-9]+/[A-Za-z0-9_-]+$')
             .hasMatch(page.substring(hongguoOrigin.length))) {
@@ -811,7 +969,7 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
     } catch (_) {
       // A device without a browser may throw instead of returning false.
     }
-    if (mounted && !_closed) feedbackMessage(context, '无法打开红果官方页面');
+    if (mounted && !_closed) feedbackMessage(context, '无法打开站源官网');
   }
 
   Widget _error() {
@@ -884,249 +1042,171 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
       child: AnimatedOpacity(
         opacity: _visible ? 1 : 0,
         duration: const Duration(milliseconds: 180),
-        child: DecoratedBox(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.black87,
-                Colors.transparent,
-                Colors.transparent,
-                Colors.black87,
-              ],
-              stops: [0, .28, .62, 1],
-            ),
-          ),
-          child: SafeArea(
-            minimum: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    IconButton(
-                      tooltip: '返回',
-                      onPressed: () => Navigator.maybePop(context),
-                      icon: const Icon(Icons.arrow_back_rounded),
-                    ),
-                    Expanded(
-                      child: Text(
-                        widget.drama['title'] ?? '',
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    if (_feedCapable)
-                      IconButton(
-                        tooltip: '进入刷剧模式',
-                        onPressed: () => _switchFeedMode(true),
-                        icon: const Icon(Icons.swipe_vertical_rounded),
-                      ),
-                    if (count > 1)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Text(
-                          '$_index / $count',
-                          style: const TextStyle(color: Colors.white70),
-                        ),
-                      ),
-                  ],
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black87,
+                      Colors.transparent,
+                      Colors.transparent,
+                      Colors.black87,
+                    ],
+                    stops: [0, .25, .61, 1],
+                  ),
                 ),
-                const Spacer(),
-                if (ready) _options(),
-                if (ready)
+              ),
+            ),
+            SafeArea(
+              minimum: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Column(
+                children: [
                   Row(
                     children: [
-                      const SizedBox(width: 12),
-                      Text(clock(shown)),
+                      IconButton(
+                        tooltip: '返回',
+                        onPressed: () => Navigator.maybePop(context),
+                        icon: const Icon(Icons.arrow_back_rounded),
+                      ),
                       Expanded(
-                        child: Slider(
-                          activeColor: accent,
-                          inactiveColor: Colors.white30,
-                          value: shown.clamp(0, _duration).toDouble(),
-                          max: _duration.toDouble(),
-                          onChanged: (ms) =>
-                              setState(() => _scrub = ms.round()),
-                          onChangeEnd: _seek,
+                        child: Text(
+                          widget.drama['title'] ?? '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
-                      Text(clock(_duration)),
-                      const SizedBox(width: 12),
+                      if (_feedCapable && !_fullscreen)
+                        IconButton(
+                          tooltip: _feedMode ? '退出刷剧模式' : '进入刷剧模式',
+                          onPressed: () => _switchFeedMode(!_feedMode),
+                          icon: Icon(
+                            _feedMode
+                                ? Icons.view_agenda_outlined
+                                : Icons.swipe_vertical_rounded,
+                          ),
+                        ),
+                      if (ready) ...[
+                        IconButton(
+                          tooltip: '播放设置',
+                          onPressed: _showOptions,
+                          icon: const Icon(Icons.tune_rounded),
+                        ),
+                        IconButton(
+                          tooltip: '锁定视频控件',
+                          onPressed: () => _lock(true),
+                          icon: const Icon(Icons.lock_open_rounded),
+                        ),
+                      ],
                     ],
                   ),
-                Row(
-                  children: [
-                    if (ready)
-                      IconButton(
-                        tooltip: playing ? '暂停' : '播放',
-                        onPressed: _toggle,
-                        iconSize: 32,
-                        icon: Icon(
-                          playing
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
-                        ),
-                      ),
-                    if (count > 1)
-                      IconButton(
-                        tooltip: '上一集',
-                        onPressed: _index > 1
-                            ? () => _pages.jumpToPage(_index - 2)
-                            : null,
-                        icon: const Icon(Icons.skip_previous_rounded),
-                      ),
-                    if (count > 1)
-                      IconButton(
-                        tooltip: '下一集',
-                        onPressed: _index < count
-                            ? () => _pages.jumpToPage(_index)
-                            : null,
-                        icon: const Icon(Icons.skip_next_rounded),
-                      ),
-                    Expanded(
-                      child: Text(
-                        _episode,
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
+                  const Spacer(),
+                  if (ready) ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              count > 1
+                                  ? '$_index / $count · $_episode'
+                                  : _episode,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text('${clock(shown)} / ${clock(_duration)}'),
+                        ],
                       ),
                     ),
-                    IconButton(
-                      tooltip: _fullscreen ? '退出全屏' : '全屏',
-                      onPressed: () => _setFullscreen(!_fullscreen),
-                      icon: Icon(
-                        _fullscreen
-                            ? Icons.fullscreen_exit_rounded
-                            : Icons.fullscreen_rounded,
-                        size: 30,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _feedOverlay(bool ready) {
-    final video = _video;
-    final playing = video?.value.isPlaying == true;
-    final count = widget.chapters.length;
-    final shown = _scrub ?? _position;
-    return IgnorePointer(
-      ignoring: !_visible,
-      child: AnimatedOpacity(
-        opacity: _visible ? 1 : 0,
-        duration: const Duration(milliseconds: 180),
-        child: DecoratedBox(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.black87,
-                Colors.transparent,
-                Colors.transparent,
-                Colors.black87,
-              ],
-              stops: [0, .25, .68, 1],
-            ),
-          ),
-          child: SafeArea(
-            minimum: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    IconButton(
-                      tooltip: '返回',
-                      onPressed: () => Navigator.maybePop(context),
-                      icon: const Icon(Icons.arrow_back_rounded),
-                    ),
-                    Expanded(
-                      child: Text(
-                        widget.drama['title'] ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '${clock(shown)} / ${clock(_duration)}',
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                    IconButton(
-                      tooltip: '退出刷剧模式',
-                      onPressed: () => _switchFeedMode(false),
-                      icon: const Icon(Icons.view_agenda_outlined),
-                    ),
-                  ],
-                ),
-                const Spacer(),
-                if (ready)
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 2,
-                      thumbShape: const RoundSliderThumbShape(
-                        enabledThumbRadius: 4,
-                      ),
-                      overlayShape: const RoundSliderOverlayShape(
-                        overlayRadius: 12,
-                      ),
-                    ),
-                    child: Slider(
+                    _shortcuts(),
+                    Slider(
                       activeColor: accent,
                       inactiveColor: Colors.white30,
                       value: shown.clamp(0, _duration).toDouble(),
                       max: _duration.toDouble(),
+                      semanticFormatterCallback: (value) =>
+                          clock(value.round()),
                       onChanged: (ms) => setState(() => _scrub = ms.round()),
                       onChangeEnd: _seek,
                     ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Row(
+                  ],
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Text(
-                        '第 $_index / $count 集',
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          _episode,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white70),
+                      if (count > 1)
+                        IconButton(
+                          tooltip: '上一集',
+                          onPressed: _index > 1
+                              ? () => _pages.jumpToPage(_index - 2)
+                              : null,
+                          icon: const Icon(Icons.skip_previous_rounded),
                         ),
-                      ),
-                      if (ready)
+                      if (ready) ...[
+                        IconButton(
+                          tooltip: '快退 10 秒',
+                          onPressed: () => _seek(
+                            (_position - 10000).clamp(0, _duration).toDouble(),
+                          ),
+                          icon: const Icon(Icons.replay_10_rounded),
+                        ),
                         IconButton(
                           tooltip: playing ? '暂停' : '播放',
                           onPressed: _toggle,
-                          iconSize: 32,
+                          iconSize: 28,
                           icon: Icon(
                             playing
                                 ? Icons.pause_rounded
                                 : Icons.play_arrow_rounded,
                           ),
                         ),
+                        IconButton(
+                          tooltip: '快进 10 秒',
+                          onPressed: () => _seek(
+                            (_position + 10000).clamp(0, _duration).toDouble(),
+                          ),
+                          icon: const Icon(Icons.forward_10_rounded),
+                        ),
+                      ],
+                      if (count > 1) ...[
+                        IconButton(
+                          tooltip: '下一集',
+                          onPressed: _index < count
+                              ? () => _pages.jumpToPage(_index)
+                              : null,
+                          icon: const Icon(Icons.skip_next_rounded),
+                        ),
+                        IconButton(
+                          tooltip: '选集',
+                          onPressed: _showEpisodes,
+                          icon: const Icon(Icons.playlist_play_rounded),
+                        ),
+                      ],
+                      IconButton(
+                        tooltip: _fullscreen ? '退出全屏' : '全屏',
+                        onPressed: () => _setFullscreen(!_fullscreen),
+                        icon: Icon(
+                          _fullscreen
+                              ? Icons.fullscreen_exit_rounded
+                              : Icons.fullscreen_rounded,
+                        ),
+                      ),
                     ],
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -1156,10 +1236,7 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
       children: [
         GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => _visible && video?.value.isPlaying == true
-              ? setState(() => _visible = false)
-              : _reveal(),
-          onDoubleTap: ready && !_feedMode ? _toggle : null,
+          onTap: _locked ? null : () => _tapVideo(ready),
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -1171,15 +1248,18 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
                   ),
                 ),
               if (ready && _hasComments)
-                Danmaku(
-                  loader: _danmaku,
-                  video: video,
-                  session: _plan!['session'],
-                  duration: _duration,
-                  enabled: _comments,
-                  scrubbing: _scrub != null,
-                  size: _size,
-                  opacity: _opacity,
+                IgnorePointer(
+                  ignoring: _locked,
+                  child: Danmaku(
+                    loader: _danmaku,
+                    video: video,
+                    session: _plan!['session'],
+                    duration: _duration,
+                    enabled: _comments,
+                    scrubbing: _scrub != null,
+                    size: _size,
+                    opacity: _opacity,
+                  ),
                 ),
               if (!_failed && (!ready || video.value.isBuffering))
                 Center(
@@ -1206,9 +1286,24 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
             ],
           ),
         ),
-        _feedMode ? _feedOverlay(ready) : _controls(ready),
-        if (_failed) _error(),
-        if (!_feedMode &&
+        if (!_locked) _controls(ready),
+        if (_failed && !_locked) _error(),
+        if (_locked)
+          SafeArea(
+            minimum: const EdgeInsets.all(12),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: IconButton.filledTonal(
+                tooltip: '解锁视频控件',
+                focusNode: _unlockFocus,
+                onPressed: () => _lock(false),
+                icon: const Icon(Icons.lock_rounded),
+              ),
+            ),
+          ),
+        if (!_locked &&
+            !_failed &&
+            !_feedMode &&
             ready &&
             !video.value.isPlaying &&
             !video.value.isBuffering)
@@ -1218,6 +1313,7 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
                 backgroundColor: Colors.black54,
                 foregroundColor: Colors.white,
               ),
+              tooltip: video.value.isCompleted ? '重新播放' : '继续播放',
               iconSize: 48,
               onPressed: _toggle,
               icon: Icon(
@@ -1276,10 +1372,11 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
             controller: _pages,
             scrollDirection: Axis.vertical,
             physics:
-                !_feedMode &&
-                    (_fullscreen ||
-                        MediaQuery.orientationOf(context) ==
-                            Orientation.landscape)
+                _locked ||
+                    (!_feedMode &&
+                        (_fullscreen ||
+                            MediaQuery.orientationOf(context) ==
+                                Orientation.landscape))
                 ? const NeverScrollableScrollPhysics()
                 : null,
             itemCount: widget.chapters.length,

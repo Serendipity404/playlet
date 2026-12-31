@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"playlet/store"
@@ -132,7 +133,7 @@ func (m *Manager) exchange(session string, p *pairing, host *hostConfig, invite 
 	if err != nil {
 		return err
 	}
-	out, err := encodeRecords(records)
+	out, err := encodeRecords(slices.DeleteFunc(records, devicePreference))
 	if err != nil {
 		return err
 	}
@@ -151,7 +152,7 @@ func (m *Manager) exchange(session string, p *pairing, host *hostConfig, invite 
 	if err := p.ctx.Err(); err != nil {
 		return err
 	}
-	if err := m.db.Merge(session, in); err != nil {
+	if err := m.db.Merge(session, slices.DeleteFunc(in, devicePreference)); err != nil {
 		return err
 	}
 	if host != nil {
@@ -162,6 +163,10 @@ func (m *Manager) exchange(session string, p *pairing, host *hostConfig, invite 
 	}
 	_, err = c.Write([]byte{'D'})
 	return err
+}
+
+func devicePreference(record store.Record) bool {
+	return record.Kind == "preference" && (record.Key == store.DefaultVolumePreference || record.Key == store.RestrictedVolumePreference)
 }
 
 // Bound the count, individual JSON records and overall frame before allocating

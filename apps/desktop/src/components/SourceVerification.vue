@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { message } from '../services/request'
 import {
   captureVerification, clearSession, closeVerificationWindow,
@@ -32,8 +32,8 @@ onMounted(async () => {
   dialog.value?.showModal()
   await loadStatus()
 })
+onUnmounted(() => { void closeVerificationWindow() })
 function close() {
-  void closeVerificationWindow()
   dialog.value?.close()
   emit('close')
 }
@@ -43,22 +43,22 @@ function openWebView() {
     notice.value = '已打开官网验证窗口。完成人机验证并看到视频列表后，回到本窗口点“我已完成验证”。'
   })
 }
+async function complete(cookie: string, userAgent: string) {
+  const status = await saveSession(props.source, cookie, userAgent)
+  if (!status.verified) throw new Error('验证会话未保存，请重新完成验证')
+  dialog.value?.close()
+  emit('verified')
+}
 function capture() {
   void run(async () => {
     const session = await captureVerification()
-    await saveSession(props.source, session.cookie, session.userAgent)
-    verified.value = true
-    emit('verified')
-    dialog.value?.close()
+    await complete(session.cookie, session.userAgent)
   })
 }
 function saveManual() {
   void run(async () => {
     if (!cookie.value.trim()) throw new Error('请粘贴从官网浏览器复制的 Cookie')
-    await saveSession(props.source, cookie.value.trim(), userAgent.value.trim())
-    verified.value = true
-    emit('verified')
-    dialog.value?.close()
+    await complete(cookie.value.trim(), userAgent.value.trim())
   })
 }
 function clear() {

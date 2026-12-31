@@ -8,9 +8,10 @@ import { message } from '../services/request'
 import LoadState from '../components/LoadState.vue'
 import TitleGrid from '../components/TitleGrid.vue'
 
-const props = defineProps<{ kind: Mark | 'history'; entries: Entry[]; history: Map<string, Progress> }>()
-defineEmits<{ open: [drama: Drama] }>()
+const props = defineProps<{ kind: Mark | 'history'; entries: Entry[]; history: Map<string, Progress>; loading: boolean; error: string }>()
+defineEmits<{ open: [drama: Drama]; discover: [] }>()
 const names = { history: '观看历史', favorite: '我的收藏', follow: '追剧' }
+const emptyMessages = { history: '播放过的剧目会出现在这里。', favorite: '在剧目详情中收藏，稍后可以在这里找到。', follow: '在剧目详情中选择追剧，即可在这里检查新集。' }
 const checking = ref(false)
 const status = ref('')
 const updates = ref(new Map<string, Drama>())
@@ -52,14 +53,16 @@ async function check() {
 }
 </script>
 <template>
-  <div class="pl-heading">
+  <div class="pl-heading pl-page-heading">
     <h1>{{ names[kind] }}</h1>
-    <button v-if="kind === 'follow' && items.length" class="pl-secondary" :disabled="checking" @click="check">
-      <RefreshCw :class="{ 'pl-spin': checking }" />{{ checking ? '检查中…' : '检查更新' }}
+    <button v-if="kind === 'follow' && items.length" class="pl-secondary" :disabled="checking || loading" @click="check">
+      <RefreshCw :class="{ 'pl-spin': checking }" aria-hidden="true" />{{ checking ? '检查中…' : '检查更新' }}
     </button>
   </div>
   <p v-if="status" role="status" class="pl-warning">{{ status }}</p>
-  <LoadState :empty="!items.length ? `暂无${names[kind]}，去发现看看吧` : ''">
+  <LoadState v-if="items.length || loading || !error" :loading="loading && !items.length" loading-text="正在读取片库…"
+    :empty="!items.length ? emptyMessages[kind] : ''">
+    <template #empty-action><button class="pl-secondary" type="button" @click="$emit('discover')">浏览发现</button></template>
     <TitleGrid :items="items" @open="$emit('open', $event)" />
   </LoadState>
 </template>

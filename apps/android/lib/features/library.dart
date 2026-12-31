@@ -58,6 +58,25 @@ class Library extends ChangeNotifier {
 
   Json? resume(Json drama) =>
       recent.where((p) => p['drama']['id'] == drama['id']).firstOrNull;
+  static const defaultVolumeKey = 'defaultVolume';
+  static const restrictedVolumeKey = 'restrictedDefaultVolume';
+
+  int defaultVolume({bool restricted = false}) {
+    final regular = _savedVolume(defaultVolumeKey) ?? 100;
+    return restricted ? _savedVolume(restrictedVolumeKey) ?? regular : regular;
+  }
+
+  int? _savedVolume(String key) {
+    final stored = value('preference', key)?['value'];
+    if (stored is num &&
+        stored >= 0 &&
+        stored <= 100 &&
+        stored == stored.round()) {
+      return stored.toInt();
+    }
+    return null;
+  }
+
   bool get light => value('preference', 'theme')?['value'] == 'light';
   Json? source(String id) => sources
       .where((s) => s['id'] == id && s['available'] != false)

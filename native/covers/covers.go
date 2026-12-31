@@ -5,11 +5,15 @@ package covers
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"image"
+	_ "image/gif"
 	"image/jpeg"
+	_ "image/png"
 	"io"
 	"net/http"
 	"net/url"
@@ -20,7 +24,9 @@ import (
 	"time"
 
 	"github.com/gen2brain/h265/heic"
+	_ "golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
 
 	"playlet/netx"
 )
@@ -35,6 +41,8 @@ const (
 	fetchTimeout = 20 * time.Second
 )
 
+var ErrUnavailable = errors.New("封面加载失败")
+
 type call struct {
 	done chan struct{}
 	data []byte
@@ -42,16 +50,18 @@ type call struct {
 }
 
 type Service struct {
-	dir      string
-	net      *netx.Manager
-	mu       sync.Mutex
-	memory   map[string][]byte
-	order    []string
-	inflight map[string]*call
+	dir        string
+	net        *netx.Manager
+	mu         sync.Mutex
+	memory     map[string][]byte
+	order      []string
+	memorySize int
+	inflight   map[string]*call
+	fetchSlots chan struct{}
 }
 
 func New(dir string, network *netx.Manager) *Service {
-	return &Service{dir: dir, net: network, memory: map[string][]byte{}, inflight: map[string]*call{}}
+	return &Service{dir: dir, net: network, memory: map[string][]byte{}, inflight: map[string]*call{}, fetchSlots: make(chan struct{}, 8)}
 }
 
 func Key(source, id, address string) string {
@@ -72,21 +82,11 @@ func (s *Service) GetWithClient(ctx context.Context, source, address string, for
 		return nil, errors.New("封面地址无效")
 	}
 	key := Key(source, "", address)
-	if !force {
-		s.mu.Lock()
-		if data, ok := s.memory[key]; ok {
-			s.mu.Unlock()
-			return data, nil
-		}
-		s.mu.Unlock()
-		if data, ok := s.readDisk(key); ok {
-			s.mu.Lock()
-			s.rememberLocked(key, data)
-			s.mu.Unlock()
-			return data, nil
-		}
-	}
 	s.mu.Lock()
+	if data, ok := s.memory[key]; !force && ok {
+		s.mu.Unlock()
+		return data, nil
+	}
 	if c, ok := s.inflight[key]; ok {
 		s.mu.Unlock()
 		select {
@@ -100,24 +100,37 @@ func (s *Service) GetWithClient(ctx context.Context, source, address string, for
 	s.inflight[key] = c
 	s.mu.Unlock()
 
-	data, err := s.fetchAndTranscode(ctx, source, address, clientFor)
-	if err == nil {
-		s.writeDisk(key, data)
-		s.mu.Lock()
-		s.rememberLocked(key, data)
-		s.mu.Unlock()
+	var fromDisk bool
+	if !force {
+		c.data, fromDisk = s.readDisk(key)
+	}
+	if !fromDisk {
+		c.data, c.err = s.fetchAndTranscode(ctx, source, address, clientFor)
 	}
 	s.mu.Lock()
-	c.data, c.err = data, err
-	delete(s.inflight, key)
+	if s.inflight[key] == c {
+		if c.err == nil {
+			if !fromDisk {
+				s.writeDisk(key, c.data)
+			}
+			s.rememberLocked(key, c.data)
+		}
+		delete(s.inflight, key)
+	}
 	close(c.done)
 	s.mu.Unlock()
-	return data, err
+	return c.data, c.err
 }
 
 func (s *Service) fetchAndTranscode(ctx context.Context, source, address string, clientFor func(*url.URL) (*http.Client, error)) ([]byte, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
+	select {
+	case s.fetchSlots <- struct{}{}:
+		defer func() { <-s.fetchSlots }()
+	case <-reqCtx.Done():
+		return nil, errors.New("封面加载超时")
+	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, errors.New("封面地址无效")
@@ -138,7 +151,11 @@ func (s *Service) fetchAndTranscode(ctx context.Context, source, address string,
 		return nil, errors.New("封面加载失败")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+		return nil, ErrUnavailable
+	default:
 		return nil, errors.New("封面加载失败")
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxBytes+1))
@@ -161,11 +178,59 @@ func IsHEIC(data []byte) bool {
 	return brand == "heic" || brand == "heix" || brand == "hevc" || brand == "hevx" || brand == "mif1" || brand == "msf1"
 }
 
+// ContentType describes the artwork returned to clients, independent of its URL.
+func ContentType(data []byte) string {
+	if len(data) >= 16 && string(data[4:8]) == "ftyp" {
+		brand := string(data[8:12])
+		if brand == "avif" || brand == "avis" {
+			return "image/avif"
+		}
+	}
+	return http.DetectContentType(data)
+}
+
+func supportedImage(data []byte) bool {
+	if ContentType(data) == "image/avif" {
+		return true
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	return err == nil && cfg.Width > 0 && cfg.Height > 0
+}
+
+// encryptedImageKey and encryptedImageIV come from the public artwork
+// decryption protocol published by the upstream website's crypto worker.
+var (
+	encryptedImageKey = []byte("f5d965df75336270")
+	encryptedImageIV  = []byte("97b60394abc2fbe1")
+)
+
+func decryptImage(data []byte) ([]byte, bool) {
+	if len(data) == 0 || len(data)%aes.BlockSize != 0 {
+		return nil, false
+	}
+	block, err := aes.NewCipher(encryptedImageKey)
+	if err != nil {
+		return nil, false
+	}
+	plain := make([]byte, len(data))
+	cipher.NewCBCDecrypter(block, encryptedImageIV).CryptBlocks(plain, data)
+	if !supportedImage(plain) {
+		return nil, false
+	}
+	return plain, true
+}
+
 func Transcode(data []byte, heicFlag bool) ([]byte, error) {
 	if len(data) == 0 {
 		return nil, errors.New("封面为空")
 	}
 	if !heicFlag && !IsHEIC(data) {
+		if !supportedImage(data) {
+			if plain, ok := decryptImage(data); ok {
+				return plain, nil
+			}
+			return nil, errors.New("封面不可用：站源未返回可识别的图片")
+		}
 		return data, nil
 	}
 	img, err := heic.Decode(bytes.NewReader(data))
@@ -210,8 +275,11 @@ func (s *Service) rememberLocked(key string, data []byte) {
 	if _, exists := s.memory[key]; !exists {
 		s.order = append(s.order, key)
 	}
+	s.memorySize -= len(s.memory[key])
 	s.memory[key] = data
-	for len(s.order) > memoryItems {
+	s.memorySize += len(data)
+	for len(s.order) > memoryItems || s.memorySize > memoryBytes {
+		s.memorySize -= len(s.memory[s.order[0]])
 		delete(s.memory, s.order[0])
 		s.order = s.order[1:]
 	}
@@ -229,7 +297,7 @@ func (s *Service) readDisk(key string) ([]byte, bool) {
 		return nil, false
 	}
 	data, err := os.ReadFile(path)
-	if err != nil || len(data) == 0 {
+	if err != nil || !supportedImage(data) {
 		return nil, false
 	}
 	return data, true
@@ -259,7 +327,9 @@ func (s *Service) Clear() {
 	s.mu.Lock()
 	s.memory = map[string][]byte{}
 	s.order = nil
-	s.mu.Unlock()
+	s.memorySize = 0
+	s.inflight = map[string]*call{}
+	defer s.mu.Unlock()
 	if s.dir != "" {
 		_ = os.RemoveAll(cacheDir(s.dir))
 	}

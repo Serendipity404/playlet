@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -48,7 +49,84 @@ class Core {
   Core({this.library = 'libplaylet.so', this.family = playletFamily});
   final String library;
   bool family;
-  String session = '';
+  String _session = '';
+  String get session => _session;
+  set session(String value) {
+    if (value != _session) _clearCovers();
+    _session = value;
+  }
+
+  static const _coverChanges = {
+    'logout',
+    'updateUser',
+    'adultSetup',
+    'adultUnlock',
+    'adultLock',
+    'addSource',
+    'removeSource',
+    'installModule',
+    'uninstallModule',
+    'enableModule',
+    'disableModule',
+    'restoreBundledModules',
+    'sourceLogin',
+    'sourceLogout',
+    'sourceSessionSave',
+    'sourceSessionClear',
+    'saveProxy',
+    'deleteProxy',
+    'setDefaultProxy',
+    'setSourceProxy',
+    'clearCache',
+  };
+  final _coverReads = <String, Future<Uint8List>>{};
+  final _covers = <String, Uint8List>{};
+  int _coverBytes = 0;
+
+  void _clearCovers() {
+    _coverReads.clear();
+    _covers.clear();
+    _coverBytes = 0;
+  }
+
+  Future<Uint8List> cover(Json drama, {bool refreshHistory = false}) {
+    final key = jsonEncode([drama['source'], drama['id'], drama['cover']]);
+    final cached = _covers.remove(key);
+    if (cached != null) {
+      _covers[key] = cached;
+      return Future.value(cached);
+    }
+    final pendingKey = refreshHistory ? '$key:history' : key;
+    final active = _coverReads[pendingKey];
+    if (active != null) return active;
+    late final Future<Uint8List> read;
+    read =
+        call('cover', {
+              'drama': drama,
+              if (refreshHistory) 'refreshHistory': true,
+            })
+            .then((data) {
+              final bytes = base64Decode(data['bytes'] as String);
+              if (_coverReads[pendingKey] == read &&
+                  bytes.isNotEmpty &&
+                  bytes.length <= 4 * 1024 * 1024) {
+                _coverBytes -= _covers.remove(key)?.length ?? 0;
+                _covers[key] = bytes;
+                _coverBytes += bytes.length;
+                while (_coverBytes > 4 * 1024 * 1024 || _covers.length > 64) {
+                  _coverBytes -= _covers.remove(_covers.keys.first)!.length;
+                }
+              }
+              return bytes;
+            })
+            .whenComplete(() {
+              if (_coverReads[pendingKey] == read) {
+                _coverReads.remove(pendingKey);
+              }
+            });
+    return _coverReads[pendingKey] = read;
+  }
+
   static const _credentials = FlutterSecureStorage(
     aOptions: AndroidOptions(resetOnError: false),
   );
@@ -67,7 +145,14 @@ class Core {
   Future<dynamic> call(String action, [Json params = const {}]) async {
     final input = jsonEncode({...params, 'action': action, 'session': session});
     final path = library;
-    final envelope = await Isolate.run(() => _invoke(path, input));
+    final clearCovers = _coverChanges.contains(action);
+    if (clearCovers) _clearCovers();
+    final Json envelope;
+    try {
+      envelope = await Isolate.run(() => _invoke(path, input));
+    } finally {
+      if (clearCovers) _clearCovers();
+    }
     if (envelope['ok'] != true) {
       throw CoreError(envelope['error'] ?? '请求失败', envelope['code']);
     }

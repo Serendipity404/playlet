@@ -28,6 +28,18 @@ export function activeQuality(requested: number, actual: number | undefined, ava
   return actual && available.includes(actual) ? actual : requested
 }
 
+export const defaultVolumeKey = 'defaultVolume'
+export const restrictedVolumeKey = 'restrictedDefaultVolume'
+
+function savedVolume(entries: Entry[], key: string) {
+  const value = preference(entries, key)
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100 ? value : undefined
+}
+
+export function defaultVolume(entries: Entry[], restricted = false) {
+  return (restricted ? savedVolume(entries, restrictedVolumeKey) : undefined) ?? savedVolume(entries, defaultVolumeKey) ?? 100
+}
+
 export function playerPreferences(entries: Entry[]) {
   function numeric(key: string, min: number, max: number, fallback: number) {
     const value = preference(entries, key)
@@ -55,6 +67,33 @@ export function feedStepForWheel(deltaY: number): -1 | 0 | 1 {
 export interface Comment { id?: string; text: string; timeMs: number }
 interface DanmakuPage { items: Comment[] }
 export const lifetime = 5500
+const correctionMs = 600
+
+export class DanmakuClock {
+  private anchor?: { sample: number; time: number; position: number; rate: number; correction: number }
+
+  reset() {
+    this.anchor = undefined
+  }
+
+  position(sample: number, now: number, rate: number): number {
+    const anchor = this.anchor
+    if (!anchor || rate === 0 || rate !== anchor.rate) {
+      this.anchor = { sample, time: now, position: sample, rate, correction: 0 }
+      return sample
+    }
+
+    // Smooth over quantized samples without carrying a correction through a long gap.
+    const elapsed = Math.max(0, now - anchor.time)
+    const position = anchor.position + elapsed * rate + anchor.correction * Math.min(1, elapsed / correctionMs)
+    if (sample !== anchor.sample) {
+      const limit = rate * correctionMs * 0.2
+      const correction = Math.max(-limit, Math.min(limit, sample - position))
+      this.anchor = { sample, time: now, position, rate, correction }
+    }
+    return position
+  }
+}
 
 export function danmakuLoader() {
   let current = ''

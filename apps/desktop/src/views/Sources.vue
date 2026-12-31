@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
 import { Check, Download, FileArchive, Plus, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import type { Source } from '../services/media'
-import { channelLabel, isFamily } from '../services/core'
+import { isFamily } from '../services/core'
 import { message, useRequest } from '../services/request'
 import { needsVerification } from '../services/sourceSession'
 import LoadState from '../components/LoadState.vue'
@@ -11,11 +11,11 @@ import SourceVerification from '../components/SourceVerification.vue'
 import {
   addRepository, exportModuleZip, installModule, installModules, moduleOrigin, planModules,
   prepareModule, prepareModuleZip, removeRepository, restoreBundledModules, saveExport, setModuleEnabled, setRepositoryEnabled,
-  uninstallModule, visibleModules, isPublicOfficial, addSource, customSources, removeSource, type CustomSource,
+  uninstallModule, visibleModules, batchKey, addSource, customSources, removeSource, type CustomSource,
   type BatchStatus, type ModuleInfo, type ModulePreview, type ModuleStore, type RepositoryInfo,
 } from '../services/modules'
 
-const props = defineProps<{ admin: boolean; items: Source[]; selected: string }>()
+const props = defineProps<{ admin: boolean; items: Source[]; selected: string; loading: boolean; error: string }>()
 const emit = defineEmits<{ refresh: []; select: [id: string] }>()
 const store = useRequest<ModuleStore>()
 const installed = useRequest<{ items: ModuleInfo[] }>()
@@ -50,10 +50,21 @@ const previewOrigin = computed(() => {
   if (value.origin === 'zip') return `本地 ZIP · ${value.name}`
   return [moduleOrigin(value) || value.repositoryName || value.origin, value.id].filter(Boolean).join(' · ')
 })
-const batchPlan = computed(() => planModules(storeItems.value.filter(isPublicOfficial)))
+const batchRepositories = computed(() => repositoryItems.value.filter(repo => repo.enabled))
+const selectedRepositories = ref<string[]>([])
+const completedItems = ref<string[]>([])
+const failedItems = ref<{ key: string; text: string }[]>([])
+const retrying = ref(false)
+const batchRows = computed(() => planModules(storeItems.value.filter(item =>
+  batchRepositories.value.some(repo => repo.id === item.repositoryId),
+)))
+const batchPlan = computed(() => batchRows.value.filter(item =>
+  selectedRepositories.value.includes(item.repositoryId ?? '') &&
+  (!retrying.value || failedItems.value.some(failure => failure.key === batchKey(item))),
+))
 const pending = computed(() => batchPlan.value.filter(item => item.status !== 'skip'))
-function statusLabel(status: BatchStatus) {
-  return status === 'install' ? '将安装' : status === 'update' ? '将更新' : '已安装，跳过'
+const batchLabels: Record<BatchStatus, string> = {
+  install: '将安装并启用', update: '将更新', enable: '将启用', skip: '已安装，跳过',
 }
 function loadInstalled() { return installed.run('modules') }
 function loadStore(refresh = false) { return store.run(refresh ? 'refreshCatalog' : 'moduleStore') }
@@ -72,22 +83,22 @@ async function perform(operation: () => Promise<void>) {
   catch (cause) { error.value = message(cause) }
   finally { busy.value = false; progress.value = '' }
 }
-function openBatch() {
-  if (!storeItems.value.length || !store.data.value) return
-  if (!pending.value.length) {
-    notice.value = warnings.value[0] || '索引中的站源均已安装，无需更新'
-    return
-  }
-  error.value = notice.value = ''
+function openBatch(retry = false) {
+  if (!batchRows.value.length) return
+  retrying.value = retry
+  selectedRepositories.value = batchRepositories.value.filter(repo => retry || repo.official).map(repo => repo.id)
+  error.value = ''
   batchDialog.value?.showModal()
 }
 function closeBatch() { batchDialog.value?.close() }
 function confirmBatch() {
+  const confirmed = batchPlan.value
   closeBatch()
   void perform(async () => {
-    const result = await installModules(batchPlan.value, text => { progress.value = text })
-    const failures = result.failed.length ? `。${result.failed.join('。')}` : ''
-    notice.value = `安装 ${result.installed} 个、更新 ${result.updated} 个、跳过 ${result.skipped} 个、失败 ${result.failed.length} 个${failures}`
+    const result = await installModules(confirmed, text => { progress.value = text })
+    completedItems.value = result.completed
+    failedItems.value = result.failed
+    notice.value = `安装 ${result.installed} 个、更新 ${result.updated} 个、启用 ${result.enabled} 个、跳过 ${result.skipped} 个、失败 ${result.failed.length} 个`
     emit('refresh')
     await Promise.all([loadInstalled(), loadStore()])
   })
@@ -237,49 +248,49 @@ function confirm() {
 }
 </script>
 <template>
-  <div class="pl-heading">
-    <h1>站源管理 <span class="pl-tag">{{ channelLabel }}</span></h1>
-    <button v-if="admin" class="pl-primary" :disabled="busy || store.loading.value || !store.data.value || !batchPlan.length" @click="openBatch"><Download />安装或更新官方公开站源</button>
+  <div class="pl-heading pl-page-heading">
+    <h1>站源管理</h1>
+    <button v-if="admin" class="pl-primary" :disabled="busy || store.loading.value || !batchRows.length" @click="openBatch()"><Download aria-hidden="true" />批量安装、更新或启用站源</button>
   </div>
   <p v-if="isFamily" class="pl-warning" role="status">家庭版仅提供官方公开站源。</p>
   <p v-if="admin && warnings.length" class="pl-warning" role="status">{{ warnings.join('；') }}</p>
-  <div v-if="!items.length" class="pl-warning">当前账号暂无站源。</div>
-  <section v-for="item in items" :key="item.id">
-    <div><strong>{{ item.name }} <span v-if="item.adult && !isFamily" class="pl-tag adult">限制级</span></strong><p>{{ item.description }}</p>
-      <small>{{ [item.search && '搜索', item.danmaku && '弹幕', item.offline && '离线', personal && admin && item.account && '站源账号'].filter(Boolean).join(' · ') }}</small>
-    </div>
-    <SourceLogin v-if="personal && admin && item.available && item.account" :source="item" />
-    <button class="pl-secondary" :disabled="!item.available || busy" @click="emit('select', item.id)">
-      <Check v-if="item.id === selected" />{{ !item.available ? '不可用' : item.id === selected ? '当前站源' : '切换' }}
-    </button>
-  </section>
+  <LoadState :loading="loading" loading-text="正在读取站源…" :error="props.error" :empty="!items.length ? '当前账号暂无站源。' : ''" @retry="emit('refresh')">
+    <section v-for="item in items" :key="item.id" class="pl-panel">
+      <div>
+        <strong>{{ item.name }}</strong><span v-if="item.id === selected" class="pl-tag">当前站源</span><span v-if="item.adult && !isFamily" class="pl-tag adult">限制级</span>
+        <p v-if="item.description">{{ item.description }}</p>
+        <small>{{ [item.search && '搜索', item.danmaku && '弹幕', item.offline && '离线', personal && admin && item.account && '站源账号'].filter(Boolean).join(' · ') }}</small>
+      </div>
+      <SourceLogin v-if="personal && admin && item.available && item.account" :source="item" />
+      <button class="pl-secondary" :disabled="!item.available || busy" @click="emit('select', item.id)">
+        <Check v-if="item.id === selected" aria-hidden="true" />{{ !item.available ? '不可用' : item.id === selected ? '浏览' : '切换站源' }}
+      </button>
+    </section>
+  </LoadState>
   <template v-if="admin">
     <template v-if="personal">
-      <h2>自定义 MacCMS 站源</h2>
+      <h2 class="source-heading">自定义 MacCMS 站源</h2>
       <form @submit.prevent="addCustom">
-        <input v-model="customName" maxlength="48" aria-label="站源名称" placeholder="站源名称" required />
-        <input v-model="endpoint" type="url" maxlength="2048" aria-label="MacCMS 接口地址" placeholder="https://example.org/api.php/provide/vod/" required />
-        <button class="pl-primary" :disabled="busy || !customName.trim() || !endpoint.trim()"><Plus />添加站源</button>
+        <label>站源名称<input v-model="customName" maxlength="48" required /></label>
+        <label class="address">MacCMS 接口地址<input v-model="endpoint" type="url" maxlength="2048" placeholder="https://example.org/api.php/provide/vod/" required /></label>
+        <button class="pl-primary" :disabled="busy || !customName.trim() || !endpoint.trim()"><Plus aria-hidden="true" />添加站源</button>
       </form>
       <section v-for="item in custom" :key="item.id">
         <div><strong>{{ item.name }}</strong><p>{{ item.endpoint }}</p></div>
         <button class="pl-link" :disabled="busy" @click="deleteCustom(item)">移除</button>
       </section>
-      <h2>我的站源仓库</h2>
+      <h2 class="source-heading">我的站源仓库</h2>
       <form @submit.prevent="addRepo">
-        <input v-model="repoName" type="text" maxlength="48" aria-label="仓库名称" placeholder="仓库名称" required />
-        <input v-model="repoUrl" type="url" maxlength="2048" aria-label="仓库索引地址" placeholder="https://example.org/modules/index.json" required />
-        <button class="pl-primary" :disabled="busy || !repoName.trim() || !repoUrl.trim()"><Plus />添加仓库</button>
+        <label>仓库名称<input v-model="repoName" type="text" maxlength="48" required /></label>
+        <label class="address">仓库索引地址<input v-model="repoUrl" type="url" maxlength="2048" placeholder="https://example.org/modules/index.json" required /></label>
+        <button class="pl-primary" :disabled="busy || !repoName.trim() || !repoUrl.trim()"><Plus aria-hidden="true" />添加仓库</button>
       </form>
-    </template>
-    <template v-else>
-      <h2>站源仓库</h2>
     </template>
     <div class="pl-heading">
       <h2>仓库列表</h2>
       <button class="pl-secondary" :disabled="store.loading.value || busy" @click="loadStore()"><RefreshCw />刷新仓库</button>
     </div>
-    <LoadState :loading="store.loading.value" :error="store.error.value" :empty="store.data.value && !repositoryItems.length ? '还没有配置站源仓库' : ''" @retry="loadStore()">
+    <LoadState :loading="store.loading.value" loading-text="正在读取仓库…" :error="store.error.value" :empty="store.data.value && !repositoryItems.length ? '还没有配置站源仓库' : ''" @retry="loadStore()">
       <section v-for="repo in repositoryItems" :key="repo.id">
         <div><strong>{{ repo.name }} <span v-if="repo.official" class="pl-tag">官方</span><span v-if="!repo.enabled" class="pl-tag">已停用</span></strong><p>{{ repo.url }}</p></div>
         <label v-if="personal" class="pl-switch">
@@ -298,7 +309,7 @@ function confirm() {
         <button class="pl-secondary" :disabled="busy" @click="zip?.click()"><FileArchive />本地 ZIP</button>
       </template>
     </div>
-    <LoadState :loading="installed.loading.value" :error="installed.error.value" :empty="!installedItems.length ? '还没有安装第三方模块' : ''" @retry="loadInstalled">
+    <LoadState :loading="installed.loading.value" loading-text="正在读取已安装模块…" :error="installed.error.value" :empty="!installedItems.length ? '还没有安装第三方模块' : ''" @retry="loadInstalled">
       <section v-for="item in installedItems" :key="item.id">
         <div><strong>{{ item.name || item.id }} · {{ item.version }} <span v-if="item.adult && !isFamily" class="pl-tag adult">限制级</span><span v-if="moduleOrigin(item)" class="pl-tag">{{ moduleOrigin(item) }}</span><span v-if="item.enabled === false" class="pl-tag">已停用</span></strong><p>{{ item.error || item.description }}</p></div>
         <label class="pl-switch">
@@ -313,7 +324,7 @@ function confirm() {
     <div class="pl-heading"><h2>在线模块索引</h2>
       <button class="pl-secondary" :disabled="store.loading.value || busy" @click="loadStore(true)"><RefreshCw />{{ store.data.value ? '刷新索引' : '获取索引' }}</button>
     </div>
-    <LoadState :loading="store.loading.value" :error="store.error.value" :empty="store.data.value && !storeItems.length ? '索引中暂无模块' : ''" @retry="loadStore()">
+    <LoadState :loading="store.loading.value" loading-text="正在读取模块索引…" :error="store.error.value" :empty="store.data.value && !storeItems.length ? '索引中暂无模块' : ''" @retry="loadStore()">
       <section v-for="item in storeItems" :key="`${item.repositoryId}:${item.id}`">
         <div><strong>{{ item.name }}</strong><span class="pl-tag">{{ item.updateAvailable ? '可更新' : item.installedVersion ? '已安装' : '未安装' }}</span><span v-if="item.adult && !isFamily" class="pl-tag adult">限制级</span><p>{{ item.description }}</p>
           <small>{{ item.installedVersion && item.updateAvailable ? `${item.installedVersion} → ${item.version}` : item.version }}</small>
@@ -343,37 +354,54 @@ function confirm() {
         <button class="pl-primary" :disabled="busy || (!!preview && (!trusted || !preview.token))" @click="confirm">{{ preview ? '确认安装' : '确认移除' }}</button>
       </footer>
     </dialog>
+    <details v-if="completedItems.length">
+      <summary>已完成的站源</summary>
+      <ul><li v-for="item in completedItems" :key="item">{{ item }}</li></ul>
+    </details>
+    <div v-if="failedItems.length">
+      <ul><li v-for="failure in failedItems" :key="failure.key">{{ failure.text }}</li></ul>
+      <button class="pl-secondary" :disabled="busy || !batchRows.some(item => item.status !== 'skip' && failedItems.some(failure => failure.key === batchKey(item)))" @click="openBatch(true)">重试失败项</button>
+    </div>
     <dialog ref="batchDialog" aria-labelledby="batch-title">
-      <h2 id="batch-title">安装或更新官方公开站源</h2>
-      <p>共 {{ batchPlan.length }} 项。将安装 {{ pending.filter(item => item.status === 'install').length }} 个、更新 {{ pending.filter(item => item.status === 'update').length }} 个、跳过 {{ batchPlan.length - pending.length }} 个。</p>
+      <h2 id="batch-title">{{ retrying ? '重试失败项' : '批量处理站源' }}</h2>
+      <fieldset>
+        <legend>选择仓库</legend>
+        <label v-for="repo in batchRepositories" :key="repo.id">
+          <input v-model="selectedRepositories" type="checkbox" :value="repo.id" />{{ repo.name }}
+        </label>
+      </fieldset>
+      <p>安装 {{ pending.filter(item => item.status === 'install').length }} 个、更新 {{ pending.filter(item => item.status === 'update').length }} 个、启用已安装站源 {{ pending.filter(item => item.enable).length }} 个、跳过 {{ batchPlan.length - pending.length }} 个。</p>
       <ul class="batch-list">
-        <li v-for="item in batchPlan" :key="item.id">
-          <span>{{ item.name }} <small>{{ item.version }}</small></span>
+        <li v-for="item in batchPlan" :key="batchKey(item)">
+          <span>{{ item.name }} <small>{{ item.status === 'enable' ? item.current : item.version }}</small>
+            <small v-if="item.status !== 'skip'">{{ [item.hosts?.join('、'), item.capabilities?.join('、')].filter(Boolean).join(' · ') }}</small>
+          </span>
           <span class="batch-state">
             <span v-if="item.adult && !isFamily" class="pl-tag adult">限制级</span>
-            <span v-if="moduleOrigin(item)" class="pl-tag">{{ moduleOrigin(item) }}</span>
-            <small>{{ statusLabel(item.status) }}</small>
+            <span v-if="item.repositoryName" class="pl-tag">{{ item.repositoryName }}</span>
+            <small>{{ item.status === 'update' && item.enable ? '将更新并启用' : batchLabels[item.status] }}</small>
           </span>
         </li>
       </ul>
-      <p class="pl-warning">第三方脚本会访问网络。如需逐项审核权限，请取消后从索引安装。</p>
       <footer><button class="pl-secondary" autofocus @click="closeBatch">取消</button>
-        <button class="pl-primary" :disabled="!pending.length" @click="confirmBatch">确认安装全部</button>
+        <button class="pl-primary" :disabled="!pending.length" @click="confirmBatch">确认批量处理</button>
       </footer>
     </dialog>
     <SourceVerification v-if="verifySource" :source="verifySource" @close="verifySource = ''" @verified="verifySource = ''; notice = '已保存官网验证会话'" />
   </template>
 </template>
 <style scoped>
-section,form,footer,label { display:flex; align-items:center; gap:14px; flex-wrap:wrap }
-section,form { background:var(--panel); border:1px solid var(--line); border-radius:9px; padding:14px 16px; margin-bottom:8px }
+section,form,footer,label { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+section,form { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px clamp(12px,2vw,20px); margin-bottom:8px }
 section > div { flex:1; min-width:min(150px,100%); overflow-wrap:anywhere }
 p,small { color:var(--muted); line-height:1.6; margin:4px 0 }
-form { margin-top:16px }
-form > input { min-width:120px; flex:1; background:var(--bg); border:1px solid var(--line); border-radius:9px; color:var(--fg); padding:11px }
-form input[type=url] { flex:3 }
+form { align-items:end; margin-top:12px }
+form > label { display:grid; flex:1 1 150px; min-width:0; gap:6px; color:var(--muted) }
+form > .address { flex-basis:250px; flex-grow:2 }
+form input { width:100%; min-width:0; min-height:40px; background:var(--bg); border:1px solid var(--line); border-radius:8px; color:var(--fg); padding:8px 10px }
 label { gap:8px; cursor:pointer }
-.pl-heading,section + h2 { margin-top:32px }
+.pl-heading,.source-heading { margin-top:clamp(20px,3.1vw,32px) }
+.pl-heading h2,.source-heading { font-size:1.28rem }
 dialog { width:min(530px,90vw); color:inherit; background:var(--bg); border-radius:12px; border:1px solid var(--line); padding:clamp(16px,4vw,28px); overflow-wrap:anywhere }
 dialog:modal { overscroll-behavior:contain }
 dialog::backdrop { background:#151316aa; overflow:hidden; overscroll-behavior:contain }
@@ -385,6 +413,10 @@ footer { justify-content:flex-end; margin-top:26px }
 .pl-heading:first-child { margin-top:0 }
 .batch-list { margin:14px 0; padding:0; list-style:none; max-height:280px; overflow:auto }
 .batch-list li { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--line) }
-.batch-state { display:flex; align-items:center; gap:4px; flex:none }
+.batch-state { display:flex; align-items:center; flex-wrap:wrap; gap:4px }
 .feedback { position:sticky; bottom:12px; max-height:30vh; overflow:auto; box-shadow:0 4px 16px #0001 }
+@media (max-width:550px) {
+  section > div { flex-basis:100% }
+  .batch-list li { flex-wrap:wrap; gap:4px }
+}
 </style>

@@ -18,6 +18,8 @@ const item = computed(() => data.value?.drama ?? props.drama)
 const history = computed(() => historyByDrama(props.entries).get(item.value.id))
 const resume = computed(() => data.value && playbackAt(data.value, props.entries))
 const current = computed(() => resume.value && history.value?.chapterId === resume.value.chapters[resume.value.index - 1].id)
+const episodeCount = computed(() => data.value?.chapters?.length ?? item.value.episodes)
+const resumeLabel = computed(() => current.value && resume.value ? `上次看到 ${elapsed(resume.value.positionMs)}` : '')
 const choosing = ref(false)
 const selected = ref<string[]>([])
 const queueing = ref(false)
@@ -43,36 +45,47 @@ async function enqueue() {
   finally { queueing.value = false }
 }
 function load() { return run('detail', { drama: props.drama }) }
+function dismiss() {
+  dialog.value?.close()
+  emit('close')
+}
 onMounted(() => {
   dialog.value?.showModal()
   void load()
 })
 </script>
 <template>
-  <dialog ref="dialog" aria-labelledby="detail-title" @cancel.prevent="emit('close')" @click.self="emit('close')">
+  <dialog ref="dialog" aria-labelledby="detail-title" @cancel.prevent="dismiss" @click.self="dismiss">
     <article>
-      <button class="pl-icon close" aria-label="关闭详情" autofocus @click="emit('close')"><X /></button>
-      <div class="summary">
-        <Cover :drama="item" />
-        <div>
+      <button class="pl-icon close" aria-label="关闭详情" autofocus @click="dismiss"><X aria-hidden="true" /></button>
+      <div class="pl-panel summary">
+        <Cover class="detail-cover" :drama="item" />
+        <div class="details">
           <h2 id="detail-title">{{ item.title }}</h2>
-          <p>{{ [item.categoryName || item.category, item.badge || (item.episodes ? `${item.episodes} 集` : ''), ...(item.tags ?? [])].filter(Boolean).join(' · ') }}</p>
-          <div class="buttons">
-            <button class="pl-primary" :disabled="!resume || busy || queueing" @click="data && emit('play', data)"><Play fill="currentColor" />{{ current ? `续播第 ${resume?.index} 集` : '开始播放' }}</button>
-            <button class="pl-secondary" :disabled="busy" :aria-pressed="favorite" @click="emit('mark', 'favorite', item, favorite)"><Heart />{{ favorite ? '已收藏' : '收藏' }}</button>
-            <button class="pl-secondary" :disabled="busy" :aria-pressed="follow" @click="emit('mark', 'follow', item, follow)"><Bookmark />{{ follow ? '已追剧' : '追剧' }}</button>
+          <p v-if="episodeCount" class="episode-count">共 {{ episodeCount }} 集</p>
+          <p class="metadata">{{ [item.categoryName || item.category, item.badge, ...(item.tags ?? [])].filter(Boolean).join(' · ') }}</p>
+        </div>
+        <div class="detail-actions">
+          <div class="play-action">
+            <button class="pl-primary" :disabled="!resume || busy || queueing" :aria-describedby="resumeLabel ? 'detail-resume' : undefined" @click="data && emit('play', data)">
+              <Play fill="currentColor" aria-hidden="true" />{{ current ? `继续播放第 ${resume?.index} 集` : '开始播放' }}
+            </button>
+            <p v-if="resumeLabel" id="detail-resume">{{ resumeLabel }}</p>
+          </div>
+          <div class="collect-actions">
+            <button class="pl-secondary" :disabled="busy" :aria-pressed="favorite" @click="emit('mark', 'favorite', item, favorite)"><Heart aria-hidden="true" />{{ favorite ? '已收藏' : '收藏' }}</button>
+            <button class="pl-secondary" :disabled="busy" :aria-pressed="follow" @click="emit('mark', 'follow', item, follow)"><Bookmark aria-hidden="true" />{{ follow ? '已追剧' : '追剧' }}</button>
           </div>
         </div>
       </div>
       <p v-if="error" class="pl-warning" role="alert">{{ error }}</p>
-      <LoadState :loading="loading" :error="detailError"
+      <LoadState :loading="loading" loading-text="正在读取分集…" :error="detailError"
         :verify-source="detailErrorCode === 'challenge_required' && needsVerification(item.source) ? item.source : ''"
         @retry="load" @verify="verifySource = item.source">
-        <p v-if="data?.warning" class="pl-warning">{{ data.warning }}</p>
+        <p v-if="data?.warning" class="pl-warning" role="status">{{ data.warning }}</p>
         <div class="pl-heading">
           <h3>{{ choosing ? '选择离线分集' : '选集' }}</h3>
-          <span v-if="current && resume">上次看到第 {{ resume.index }} 集 · {{ elapsed(resume.positionMs) }}</span>
-          <button v-if="offline && resume" class="pl-secondary" :disabled="queueing" :aria-pressed="choosing" @click="choosing = !choosing; queueError = ''"><Download />{{ choosing ? '取消选择' : '离线下载' }}</button>
+          <button v-if="offline && resume" class="pl-secondary" :disabled="queueing" :aria-pressed="choosing" @click="choosing = !choosing; queueError = ''"><Download aria-hidden="true" />{{ choosing ? '取消选择' : '离线下载' }}</button>
         </div>
         <div v-if="offline && choosing && data" class="pl-heading">
           <button class="pl-link" :disabled="queueing" @click="selected = selected.length === data.chapters.length ? [] : data.chapters.map(c => c.id)">{{ selected.length === data.chapters.length ? '清空' : '全选' }}</button>
@@ -96,21 +109,31 @@ onMounted(() => {
 <style scoped>
 dialog { width:min(810px,94vw); max-height:88vh; color:inherit; background:var(--bg); border:1px solid var(--line); padding:0; border-radius:14px; box-shadow:0 18px 70px #0007 }
 dialog::backdrop { background:#12100db5 }
-article { padding:clamp(16px,3vw,34px); overflow-wrap:anywhere }
-.close { position:absolute; top:9px; right:9px; z-index:1; background:var(--panel) }
-.summary { display:grid; grid-template-columns:minmax(100px,156px) minmax(0,1fr); gap:clamp(12px,3.5vw,28px); align-items:center; padding:clamp(14px,3vw,26px); border:1px solid var(--line); background:var(--panel); border-radius:10px }
-h2 { padding-right:16px; font:700 clamp(1.45rem,3vw,2rem)/1.24 var(--serif) }
-.buttons { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px }
+article { padding:clamp(14px,3vw,30px); overflow-wrap:anywhere }
+.close { position:absolute; top:10px; right:10px; z-index:1; background:var(--panel); border:1px solid var(--line) }
+.summary { display:grid; grid-template-columns:minmax(90px,130px) minmax(0,1fr); grid-template-rows:auto 1fr; grid-template-areas:'cover details' 'cover actions'; gap:14px clamp(12px,3vw,24px); align-items:start; padding-right:clamp(28px,4vw,42px); margin-bottom:18px }
+.detail-cover { grid-area:cover }
+.details { grid-area:details }
+h2 { font:700 clamp(1.45rem,3vw,2.25rem)/1.24 var(--serif) }
+p { color:var(--muted); line-height:1.7 }
+.episode-count { color:var(--hot); font-weight:700; margin:8px 0 0 }
+.metadata { margin:4px 0 0 }
+.metadata:empty { display:none }
+.detail-actions { grid-area:actions; display:flex; align-items:start; flex-wrap:wrap; gap:12px 16px }
+.play-action,.collect-actions { max-width:100% }
+.play-action p { margin:5px 0 0; font-size:.88rem }
+.collect-actions { display:flex; flex-wrap:wrap; gap:8px }
 [aria-pressed=true] svg { color:var(--hot); fill:currentColor }
-p,.pl-heading span { color:var(--muted); line-height:1.7 }
 .intro { margin:22px 0 0; padding-top:16px; border-top:1px solid var(--line) }
 .pl-heading { margin-top:22px }
-.episodes { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(118px,100%),1fr)); gap:8px }
+.episodes { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(118px,100%),1fr)); gap:8px }
 .episodes button { padding:10px; min-height:40px; border-radius:8px; background:var(--panel); border:1px solid var(--line); overflow-wrap:anywhere }
-.episodes button:hover,.episodes button[aria-current],.episodes button[aria-pressed=true] { background:var(--tint); color:var(--hot); border-color:var(--hot) }
-@media(max-width:480px) {
-  .summary { grid-template-columns:minmax(66px,96px) minmax(0,1fr); align-items:start }
-  .buttons { margin-top:12px }
-  .buttons button { padding:6px 8px }
+.episodes button:enabled:hover,.episodes button[aria-current],.episodes button[aria-pressed=true] { background:var(--tint); color:var(--hot); border-color:var(--hot) }
+@media(max-width:530px) {
+  .summary { grid-template-columns:minmax(60px,90px) minmax(0,1fr); grid-template-rows:auto auto; grid-template-areas:'cover details' 'actions actions'; padding-right:14px }
+  h2 { padding-inline-end:16px }
+}
+@media(max-width:380px) {
+  .play-action,.play-action button { width:100% }
 }
 </style>

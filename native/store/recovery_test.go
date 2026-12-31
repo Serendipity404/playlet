@@ -18,7 +18,7 @@ func TestRecoveryMigratesAndSurvivesReopen(t *testing.T) {
 		"session": session, "kind": "preference", "key": "speed", "value": map[string]any{"value": 1.5},
 	})
 	// Recreate the schema as it existed before persisted sessions.
-	if _, err := s.db.Exec(`DROP TABLE login_recovery; PRAGMA user_version=1;`); err != nil {
+	if _, err := s.db.Exec(`DROP TABLE login_recovery; DROP TABLE adult_access; PRAGMA user_version=1;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {

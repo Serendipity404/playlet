@@ -137,8 +137,12 @@ class _DetailState extends State<_Detail> {
               final tags = [
                 drama['category'],
                 ...?drama['tags'] as List?,
-                if (number(drama['episodes']) > 0) '共 ${drama['episodes']} 集',
+                if (chapters.isNotEmpty)
+                  '共 ${chapters.length} 集'
+                else if (number(drama['episodes']) > 0)
+                  '共 ${drama['episodes']} 集',
               ].nonNulls.where((e) => e != '').toSet();
+              final compact = MediaQuery.sizeOf(context).width < 380;
               return CustomScrollView(
                 slivers: [
                   SliverPadding(
@@ -151,8 +155,8 @@ class _DetailState extends State<_Detail> {
                             ClipRRect(
                               borderRadius: BorderRadius.circular(8),
                               child: SizedBox(
-                                width: 110,
-                                height: 156,
+                                width: compact ? 84 : 110,
+                                height: compact ? 122 : 156,
                                 child: Cover(library.bridge, drama),
                               ),
                             ),
@@ -168,15 +172,17 @@ class _DetailState extends State<_Detail> {
                                         .headlineSmall
                                         ?.copyWith(fontWeight: FontWeight.w800),
                                   ),
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    tags.join(' · '),
-                                    style: TextStyle(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
+                                  if (tags.isNotEmpty) ...[
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      tags.join(' · '),
+                                      style: TextStyle(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
                                     ),
-                                  ),
+                                  ],
                                   const SizedBox(height: 8),
                                   Wrap(
                                     children: [
@@ -230,12 +236,7 @@ class _DetailState extends State<_Detail> {
                           const Notice('上次观看的分集已不在列表中，请重新选集'),
                         if ((data['warning'] ?? '') != '')
                           Notice(data['warning']),
-                        Divider(height: 30),
-                        Text(
-                          '选集  ·  ${chapters.length}',
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.bold),
-                        ),
+                        SectionHeading('选集 · ${chapters.length} 集'),
                         if (chapters.isEmpty)
                           Notice(
                             '暂无可选分集',

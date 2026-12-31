@@ -42,7 +42,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible { 
 :is(.pl-auth,.workspace) svg { flex:none; width:18px; height:18px; stroke-width:1.75 }
 .pl-brand { display:flex; align-items:center; gap:9px; font:700 1.55rem/1 system-ui,sans-serif; letter-spacing:-.04em }
 .pl-brand img { width:35px; height:35px; flex:none }
-.pl-icon,.pl-primary,.pl-secondary,.pl-link,.pl-state,.pl-heading,.pl-tabs { display:flex; align-items:center; gap:8px }
+.pl-icon,.pl-primary,.pl-secondary,.pl-link,.pl-heading,.pl-tabs { display:flex; align-items:center; gap:8px }
 .pl-link,.pl-primary,.pl-secondary,.pl-icon { justify-content:center; flex:none; white-space:nowrap; font-weight:600 }
 .pl-icon { width:38px; height:38px; border-radius:8px; color:var(--muted) }
 .pl-icon:enabled:hover { background:var(--soft); color:var(--fg) }
@@ -53,11 +53,16 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible { 
 .pl-secondary:enabled:hover { border-color:var(--accent); color:var(--hot) }
 .pl-link { color:var(--hot); gap:4px }
 .pl-link:enabled:hover { text-decoration:underline }
-.pl-state { flex-wrap:wrap; justify-content:center; padding:32px 16px; min-height:108px; color:var(--muted); overflow-wrap:anywhere; text-align:center; border-block:1px solid var(--line) }
-.pl-state[role=alert] { color:var(--hot) }
+.pl-state { display:grid; justify-items:center; gap:12px; padding:28px 16px; min-height:108px; align-content:center; color:var(--muted); overflow-wrap:anywhere; text-align:center; border:1px solid var(--line); border-radius:12px; background:var(--panel) }
+.pl-state p { max-width:55ch; margin:0 }
+.pl-state-error { color:var(--hot) }
+.pl-state-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:8px }
 .pl-heading { justify-content:space-between; margin-bottom:18px; flex-wrap:wrap; overflow-wrap:anywhere }
 .pl-heading h1 { margin:0 }
 .pl-heading h2 { flex:1; min-width:0 }
+.pl-page-heading { align-items:baseline; gap:10px 16px; margin-bottom:20px }
+.pl-page-heading h1 { font-size:clamp(1.55rem,1.2rem + 1vw,2rem) }
+.pl-panel { min-width:0; padding:clamp(14px,2.5vw,24px); border:1px solid var(--line); border-radius:12px; background:var(--panel) }
 .pl-tabs { flex-wrap:wrap; margin:0 0 20px; padding-bottom:10px; border-bottom:1px solid var(--line) }
 .pl-tabs button { padding:7px 10px; border-radius:6px; color:var(--muted); border:1px solid transparent }
 .pl-tabs button:hover { background:var(--soft); color:var(--fg) }

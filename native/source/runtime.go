@@ -68,7 +68,7 @@ func NewRuntime(manifest srcapi.Manifest, script string, network *netx.Manager, 
 		allowed: append([]string(nil), manifest.Hosts...),
 		cookies: map[string]string{}, cache: map[string]cacheEntry{}, timeout: timeout,
 	}
-	rt.client = network.Client(manifest.ID, netx.WithAllowedHost(rt.hostAllowed))
+	rt.client = network.RoutedClient(manifest.ID, netx.WithAllowedHost(rt.hostAllowed))
 	if err := rt.initVM(); err != nil {
 		return nil, err
 	}

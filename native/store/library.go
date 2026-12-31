@@ -119,6 +119,15 @@ func (s *Store) save(tx *sql.Tx, u User, p map[string]any, deleted bool) error {
 		return err
 	}
 	r.Updated = max(time.Now().UnixMilli(), latest+1)
+	if r.Kind == "preference" && r.Key == DefaultVolumePreference {
+		// Keep the old shared value when this account first changes its regular volume.
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO library(user_id,kind,key,value,updated,deleted)
+			VALUES(?, 'preference', ?, COALESCE((SELECT value FROM library
+				WHERE user_id=? AND kind='preference' AND key=? AND deleted=0), '{"value":100}'), ?, 0)`,
+			u.ID, RestrictedVolumePreference, u.ID, DefaultVolumePreference, r.Updated); err != nil {
+			return err
+		}
+	}
 	return writeRecord(tx, u.ID, r)
 }
 

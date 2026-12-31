@@ -23,15 +23,19 @@ func TestModuleChapterProgressKeyRoundTrip(t *testing.T) {
 	}
 }
 
-func TestPlaybackPreferenceQualityAndSpeed(t *testing.T) {
+func TestPlaybackPreferences(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "playlet.sqlite")
 	s := openStore(t, path)
 	owner, _ := signIn(t, s, "register", "alpha")
+	if err := s.Merge(owner, []Record{{Kind: "preference", Key: DefaultVolumePreference, Value: map[string]any{"value": 0}, Updated: 1}}); err != nil {
+		t.Fatal(err)
+	}
 	for _, item := range []struct {
 		key   string
 		value any
 	}{
 		{"quality", 540}, {"quality", 0}, {"speed", 1.5},
+		{DefaultVolumePreference, 100}, {DefaultVolumePreference, 35},
 	} {
 		call(t, s, "save", map[string]any{"session": owner, "kind": "preference", "key": item.key, "value": map[string]any{"value": item.value}})
 	}
@@ -40,17 +44,29 @@ func TestPlaybackPreferenceQualityAndSpeed(t *testing.T) {
 		value any
 	}{
 		{"quality", 9999}, {"quality", 540.5}, {"quality", "720P"}, {"speed", 9},
+		{DefaultVolumePreference, -1}, {DefaultVolumePreference, 101}, {DefaultVolumePreference, 35.5}, {DefaultVolumePreference, "35"},
+		{RestrictedVolumePreference, -1}, {RestrictedVolumePreference, 101}, {RestrictedVolumePreference, 35.5},
 	} {
 		if _, err := s.Handle("save", map[string]any{"session": owner, "kind": "preference", "key": item.key, "value": map[string]any{"value": item.value}}); err == nil {
 			t.Fatalf("invalid preference %s=%v accepted", item.key, item.value)
 		}
 	}
-	rows, err := s.Snapshot(owner)
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("preferences = %v, %v", rows, err)
-	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
+	}
+	s = openStore(t, path)
+	defer s.Close()
+	owner, _ = signIn(t, s, "login", "alpha")
+	rows, err := s.Snapshot(owner)
+	if err != nil || len(rows) != 4 {
+		t.Fatalf("preferences = %v, %v", rows, err)
+	}
+	stored := map[string]any{}
+	for _, row := range rows {
+		stored[row.Key] = row.Value["value"]
+	}
+	if stored[DefaultVolumePreference] != float64(35) || stored[RestrictedVolumePreference] != float64(0) {
+		t.Fatal("independent volume missing after restart", stored)
 	}
 }
 

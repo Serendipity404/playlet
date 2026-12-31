@@ -14,11 +14,6 @@
         <service android:name="app.playlet.playlet.DownloadService" android:exported="false"
             android:foregroundServiceType="dataSync" />
         <activity
-            android:name="app.playlet.playlet.SourceVerificationActivity"
-            android:exported="false"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
-            android:hardwareAccelerated="true" />
-        <activity
             android:name="app.playlet.playlet.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"

@@ -98,7 +98,16 @@ func migrate(db *sql.DB) error {
 		if err != nil {
 			return err
 		}
+		fallthrough
 	case 2:
+		_, err := tx.Exec(`CREATE TABLE adult_access (
+			user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+		);
+		PRAGMA user_version=3;`)
+		if err != nil {
+			return err
+		}
+	case 3:
 	default:
 		return errors.New("不支持的数据库版本")
 	}

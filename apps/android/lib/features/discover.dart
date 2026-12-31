@@ -55,6 +55,7 @@ class Discover extends StatelessWidget {
           TextButton.icon(
             onPressed: () => choose(context),
             style: TextButton.styleFrom(
+              minimumSize: const Size(48, 44),
               backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
               foregroundColor: Theme.of(context).colorScheme.onSurface,
               shape: RoundedRectangleBorder(
@@ -353,13 +354,18 @@ class _CatalogState extends State<_Catalog> {
   Widget build(BuildContext context) {
     final recent = library.recent.firstOrNull;
     final featured = query.isEmpty && category.isEmpty && board.isEmpty;
-    final title = query.isNotEmpty
-        ? '搜索结果'
-        : board.isNotEmpty
-        ? '人气榜单'
-        : category.isNotEmpty
-        ? '分类精选'
-        : '为你推荐';
+    final boardName = boards
+        .where((item) => item['id'] == board)
+        .firstOrNull?['name'];
+    final categoryName = categories
+        .where((item) => item['id'] == category)
+        .firstOrNull?['name'];
+    final title = switch ((query.isNotEmpty, boardName, categoryName)) {
+      (true, _, _) => '搜索结果',
+      (_, final String name, _) => name,
+      (_, _, final String name) => name,
+      _ => '为你推荐',
+    };
     return RefreshIndicator(
       onRefresh: () => fetch(force: true),
       child: NotificationListener<ScrollMetricsNotification>(
@@ -404,36 +410,38 @@ class _CatalogState extends State<_Catalog> {
                         ),
                       ),
                     ),
+                  if (featured && recent != null)
+                    Card(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      child: ListTile(
+                        leading: const Icon(Icons.play_circle_outline_rounded),
+                        title: Text(
+                          '继续观看 · ${recent['drama']['title']}',
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 2,
+                        ),
+                        subtitle: Text(
+                          '第 ${recent['index']} 集 · ${clock(number(recent['positionMs']))}',
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () =>
+                            showDetail(context, library, recent['drama']),
+                      ),
+                    ),
                   if (featured &&
                       source != 'playlet' &&
                       library.source('playlet') != null)
                     _ShortFilm(library),
-                  if (featured && recent != null)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.history),
-                      title: Text(
-                        '继续观看 · ${recent['drama']['title']}',
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                      ),
-                      subtitle: Text(
-                        '第 ${recent['index']} 集 · ${clock(number(recent['positionMs']))}',
-                      ),
-                      trailing: const Icon(
-                        Icons.arrow_forward_ios_rounded,
-                        size: 16,
-                      ),
-                      onTap: () =>
-                          showDetail(context, library, recent['drama']),
-                    ),
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          title,
-                          style: Theme.of(context).textTheme.titleLarge
-                              ?.copyWith(fontWeight: FontWeight.w800),
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            title,
+                            style: Theme.of(context).textTheme.titleLarge
+                                ?.copyWith(fontWeight: FontWeight.w800),
+                          ),
                         ),
                       ),
                       if (boards.isNotEmpty)
@@ -490,11 +498,14 @@ class _CatalogState extends State<_Catalog> {
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               sliver: SliverGrid.builder(
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 168,
+                gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 184,
                   crossAxisSpacing: 12,
                   mainAxisSpacing: 16,
-                  childAspectRatio: .58,
+                  childAspectRatio:
+                      MediaQuery.textScalerOf(context).scale(14) > 20
+                      ? .49
+                      : .57,
                 ),
                 itemCount: results.length,
                 itemBuilder: (context, i) {

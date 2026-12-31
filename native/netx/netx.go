@@ -351,6 +351,40 @@ func (m *Manager) Client(source string, opts ...Option) *http.Client {
 	return m.clientFor(profile, proxied, opts...)
 }
 
+// RoutedClient follows proxy changes without recreating the source runtime.
+// Each request keeps the transport that was selected when it started.
+func (m *Manager) RoutedClient(source string, opts ...Option) *http.Client {
+	client := m.Client(source, opts...)
+	client.Transport = &routedTransport{manager: m, source: source, options: opts}
+	return client
+}
+
+type routedTransport struct {
+	manager *Manager
+	source  string
+	options []Option
+
+	mu        sync.Mutex
+	profile   Profile
+	proxied   bool
+	transport *http.Transport
+}
+
+func (t *routedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.mu.Lock()
+	profile, proxied := t.manager.Resolve(t.source)
+	if t.transport == nil || t.profile != profile || t.proxied != proxied {
+		if t.transport != nil {
+			t.transport.CloseIdleConnections()
+		}
+		t.profile, t.proxied = profile, proxied
+		t.transport = t.manager.clientFor(profile, proxied, t.options...).Transport.(*http.Transport)
+	}
+	transport := t.transport
+	t.mu.Unlock()
+	return transport.RoundTrip(req)
+}
+
 // ClientForProfile builds a client for an explicit profile (or direct when id
 // is empty). Used by the proxy test action.
 func (m *Manager) ClientForProfile(id string, opts ...Option) (*http.Client, error) {

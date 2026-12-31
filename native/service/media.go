@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 
+	"playlet/covers"
+	"playlet/source"
 	"playlet/store"
 )
 
@@ -28,6 +30,27 @@ func validDrama(u store.User, src string, d Params) error {
 		return denied
 	}
 	return nil
+}
+
+func playbackError(src string, err error) error {
+	var resolveErr *source.SourceError
+	if src != "supjav" || !errors.As(err, &resolveErr) {
+		return err
+	}
+	// Keep installed modules that still suggest opening the website compatible with the native player.
+	message := resolveErr.Message
+	switch resolveErr.Code {
+	case "web_player_required":
+		message = "SupJav 此条目暂无应用内播放线路"
+	case "upstream_changed":
+		message = strings.TrimSuffix(message, "，请打开官网查看")
+	case "not_found":
+		message = strings.TrimSuffix(message, "，请打开官网确认")
+	}
+	if message == resolveErr.Message {
+		return err
+	}
+	return &source.SourceError{Code: resolveErr.Code, Message: message}
 }
 
 func (a *application) rankingRequest(ctx context.Context, user store.User, p Params) (Params, error) {
@@ -88,16 +111,7 @@ func (a *application) mediaRequest(u store.User, p Params) string {
 		if src == "" || !a.canUseSource(u, src) {
 			return result(nil, denied)
 		}
-		page := int(numberValue(p["page"]))
-		if page < 1 {
-			page = 1
-		}
-		data, err := a.eng.Catalog(ctx, src, text(p, "query"), text(p, "category"), page)
-		if err != nil {
-			return result(nil, err)
-		}
-		data["source"] = src
-		return result(data, nil)
+		return a.catalogRequest(ctx, p, src)
 	case "suggestions":
 		return result(Params{"items": []any{}}, nil)
 	case "rankingBoards", "rankings":
@@ -116,10 +130,18 @@ func (a *application) mediaRequest(u store.User, p Params) string {
 			return result(Params{"bytes": ""}, errors.New("没有封面"))
 		}
 		bytes, err := a.eng.Cover(ctx, src, address, p["force"] == true)
+		if errors.Is(err, covers.ErrUnavailable) && p["refreshHistory"] == true {
+			if detail, detailErr := a.eng.Detail(ctx, src, d); detailErr == nil {
+				updated := text(object(detail["drama"]), "cover")
+				if updated != "" && updated != address {
+					bytes, err = a.eng.Cover(ctx, src, updated, false)
+				}
+			}
+		}
 		if err != nil {
 			return result(nil, err)
 		}
-		return result(Params{"bytes": base64.StdEncoding.EncodeToString(bytes)}, nil)
+		return result(Params{"bytes": base64.StdEncoding.EncodeToString(bytes), "contentType": covers.ContentType(bytes)}, nil)
 	case "detail", "metadata":
 		d := object(p["drama"])
 		src := dramaSource(d)
@@ -168,7 +190,7 @@ func (a *application) mediaRequest(u store.User, p Params) string {
 		index, quality := int(numberValue(p["index"])), int(numberValue(p["quality"]))
 		plan, err := a.eng.Resolve(ctx, owner, src, d, chapter, index, quality)
 		if err != nil {
-			return result(nil, err)
+			return result(nil, playbackError(src, err))
 		}
 		return a.track(owner, src, plan)
 	case "fallback":

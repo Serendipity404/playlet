@@ -70,7 +70,7 @@ function lock() {
       <p role="status">{{ label }}<template v-if="status?.configured">（已设置 PIN）</template></p>
       <template v-if="admin">
         <form v-if="status && !status.configured" @submit.prevent="setup">
-          <p>设置后，限制级站源仅在解锁状态下显示。</p>
+          <p>设置后，限制级站源仅在解锁状态下显示。解锁状态会保留到手动锁定或退出登录。</p>
           <label>PIN
             <input v-model="pin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" placeholder="4 至 12 位数字" required />
           </label>
@@ -93,7 +93,7 @@ function lock() {
         <p v-if="notice" role="status">{{ notice }}</p>
         <p v-if="error" class="pl-warning" role="alert">{{ error }}</p>
       </template>
-      <p v-else>仅管理员可设置或解锁限制级 PIN。退出登录时会自动锁定。</p>
+      <p v-else>仅管理员可设置或解锁限制级 PIN。解锁后保持到手动锁定或退出登录。</p>
     </template>
   </section>
 </template>

@@ -117,11 +117,12 @@ it('reports a download timeout and still updates and installs the following modu
   const broken: ModuleInfo = { id: 'broken', name: '故障站', version: '1.0.0', installed: false }
   const plan = planModules([same, broken, { ...update, repositoryId: 'repo-official' }, fresh])
   request.mockRejectedValueOnce(new Error('下载超时'))
-    .mockResolvedValueOnce({ ...update, token: 'update' }).mockResolvedValueOnce({ source: 'studio', modules: [], sources: [] })
+    .mockResolvedValueOnce({ ...update, repositoryId: 'repo-official', token: 'update' }).mockResolvedValueOnce({ source: 'studio', modules: [], sources: [] })
     .mockResolvedValueOnce({ ...fresh, token: 'new' }).mockResolvedValueOnce({ source: 'new', modules: [], sources: [] })
   const progress = vi.fn()
   expect(await installModules(plan, progress)).toEqual({
-    installed: 1, updated: 1, skipped: 1, failed: ['故障站（下载超时）'],
+    installed: 1, updated: 1, enabled: 0, skipped: 1, completed: ['放映站 · 已更新', '新站 · 已安装并启用'],
+    failed: [{ key: '/broken', text: '故障站（下载超时）' }],
   })
   expect(progress).toHaveBeenCalledTimes(3)
   expect(request.mock.calls).toEqual([
@@ -133,9 +134,20 @@ it('reports a download timeout and still updates and installs the following modu
   ])
 })
 
+it('enables an existing restricted module without downloading it again', async () => {
+  const item = { ...existing, disabled: true, adult: true, repositoryId: 'official-adult' }
+  request.mockResolvedValueOnce({ enabled: true })
+  const result = await installModules(planModules([item]), vi.fn())
+  expect(result).toMatchObject({ updated: 0, enabled: 1, failed: [] })
+  expect(request.mock.calls).toEqual([
+    ['enableModule', { source: item.id, repositoryId: 'official-adult', version: '1.0.9', adult: true }],
+  ])
+})
+
 it('rejects a preview that no longer matches the confirmation, or lacks a token', async () => {
   const changes: Partial<ModuleInfo & { token: string }>[] = [
     { id: 'other' }, { version: '1.0.1' }, { adult: false }, { token: '' },
+    { repositoryId: 'other' }, { capabilities: ['resolve'] }, { hosts: ['example.org'] },
   ]
   for (const change of changes) {
     request.mockResolvedValueOnce({ ...fresh, token: 'ticket', ...change })
