@@ -66,6 +66,10 @@ func TestProxyDiscoveryPlaybackDownloads(t *testing.T) {
 				}
 				return
 			}
+			if q.Get("ids") == "8" {
+				io.WriteString(w, `{"code":1,"list":[{"vod_id":8,"vod_name":"no cover","vod_play_url":"1$/film.mp4"}]}`)
+				return
+			}
 			io.WriteString(w, `{"code":1,"page":1,"pagecount":1,"class":[{"type_id":1,"type_name":"test"}],"list":[{"vod_id":7,"vod_name":"fixture","vod_pic":"/cover.jpg","vod_play_url":"1$/film.mp4#2$/master.m3u8"}]}`)
 		case "/expired.jpg":
 			http.Error(w, "expired", http.StatusGone)
@@ -118,11 +122,12 @@ func TestProxyDiscoveryPlaybackDownloads(t *testing.T) {
 	if err := a.net.SetDefault(""); err != nil {
 		t.Fatal(err)
 	}
-	countLists := func() int {
+	requestHits := func(path string) int {
 		mu.Lock()
 		defer mu.Unlock()
-		return hits["/api/detail//"]
+		return hits[path]
 	}
+	countLists := func() int { return requestHits("/api/detail//") }
 	invoke(t, owner, Params{"action": "categories", "source": src})
 	beforeBrowse := countLists()
 	cat := invoke(t, owner, Params{"action": "catalog", "source": src})
@@ -146,12 +151,30 @@ func TestProxyDiscoveryPlaybackDownloads(t *testing.T) {
 		t.Fatalf("explicit refresh and route change made a total of %d upstream requests", listHits)
 	}
 	invoke(t, owner, Params{"action": "catalog", "source": src, "query": "find"})
+	const detailPath = "/api/detail//7"
+	beforeCover := requestHits(detailPath)
 	coverReply := invoke(t, owner, Params{"action": "cover", "drama": drama})
+	withoutCover := Params{"id": drama["id"], "source": src}
+	rejectedWith(t, owner, Params{"action": "cover", "drama": withoutCover})
+	cached := invoke(t, owner, Params{"action": "cover", "drama": drama, "refreshHistory": true})
+	if cached["bytes"] != coverReply["bytes"] || requestHits(detailPath) != beforeCover || requestHits("/cover.jpg") != 1 {
+		t.Fatal("ordinary and cached covers should not re-fetch detail or image")
+	}
 	oldCover := Params{"id": drama["id"], "source": src, "cover": "http://fixture.example.test/expired.jpg"}
 	rejectedWith(t, owner, Params{"action": "cover", "drama": oldCover})
-	fromHistory := invoke(t, owner, Params{"action": "cover", "drama": oldCover, "refreshHistory": true})
-	if fromHistory["bytes"] != coverReply["bytes"] {
-		t.Fatal("expired history cover was not refreshed")
+	for _, saved := range []Params{oldCover, withoutCover} {
+		fromHistory := invoke(t, owner, Params{"action": "cover", "drama": saved, "refreshHistory": true})
+		if fromHistory["bytes"] != coverReply["bytes"] {
+			t.Fatal("history cover was not refreshed", saved)
+		}
+	}
+	if requestHits(detailPath)-beforeCover != 2 || requestHits("/cover.jpg") != 1 {
+		t.Fatal("only the expired and missing history covers should read detail, then reuse the cached image")
+	}
+	missingDetail := Params{"id": src + ":8", "source": src}
+	rejectedWith(t, owner, Params{"action": "cover", "drama": missingDetail, "refreshHistory": true})
+	if requestHits("/api/detail//8") != 1 {
+		t.Fatal("missing cover should attempt detail once")
 	}
 	detail := invoke(t, owner, Params{"action": "detail", "drama": drama})
 	chapters := objects(detail["chapters"])
@@ -254,6 +277,12 @@ func TestProxyDiscoveryPlaybackDownloads(t *testing.T) {
 	}
 	if !strings.Contains(<-done, `"ok":false`) {
 		t.Fatal("cancelled call succeeded")
+	}
+	invokeRaw(t, owner, Params{"action": "removeSource", "id": src})
+	beforeRemovalCheck := requestHits(detailPath)
+	rejectedWith(t, owner, Params{"action": "cover", "drama": withoutCover, "refreshHistory": true})
+	if requestHits(detailPath) != beforeRemovalCheck {
+		t.Fatal("removed sources should be rejected before requesting details")
 	}
 }
 

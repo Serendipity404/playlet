@@ -26,7 +26,7 @@ onUnmounted(() => observer?.disconnect())
 watch([visible, () => props.drama.id, () => props.drama.cover, () => props.refreshHistory], async ([show], _, cleanup) => {
   image.value = ''
   unavailable.value = false
-  if (!show || props.drama.source === 'playlet' || !props.drama.cover) return
+  if (!show || props.drama.source === 'playlet' || (!props.drama.cover && !props.refreshHistory)) return
   let active = true
   cleanup(() => active = false)
   try {

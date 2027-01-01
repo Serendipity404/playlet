@@ -808,6 +808,31 @@ void main() {
     },
   );
 
+  testWidgets('history asks for a cover even when an old record has no URL', (
+    t,
+  ) async {
+    final core = FakeCore();
+    final saved = {...drama}..remove('cover');
+    core.records.add({
+      'kind': 'progress',
+      'key': 'hongguo:1:b',
+      'value': {
+        'drama': saved,
+        'chapterId': 'hongguo:1:b',
+        'index': 1,
+        'positionMs': 91000,
+      },
+    });
+    await enter(t, core);
+    await tap(t, find.text('片库'));
+    expect(find.text('第 1 集 · 01:31'), findsOneWidget);
+    final requests = core.calls.where(
+      (call) => call['action'] == 'cover' && call['refreshHistory'] == true,
+    );
+    expect(requests, isNotEmpty);
+    expect(requests.first['drama'], saved);
+  });
+
   testWidgets(
     'detail resumes by chapter ID, favorite and follow update persist',
     (t) async {

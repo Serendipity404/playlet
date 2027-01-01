@@ -126,11 +126,14 @@ func (a *application) mediaRequest(u store.User, p Params) string {
 			return result(nil, denied)
 		}
 		address := text(d, "cover")
+		var bytes []byte
+		var err error
 		if address == "" {
-			return result(Params{"bytes": ""}, errors.New("没有封面"))
+			err = errors.New("没有封面")
+		} else {
+			bytes, err = a.eng.Cover(ctx, src, address, p["force"] == true)
 		}
-		bytes, err := a.eng.Cover(ctx, src, address, p["force"] == true)
-		if errors.Is(err, covers.ErrUnavailable) && p["refreshHistory"] == true {
+		if p["refreshHistory"] == true && (address == "" || errors.Is(err, covers.ErrUnavailable)) {
 			if detail, detailErr := a.eng.Detail(ctx, src, d); detailErr == nil {
 				updated := text(object(detail["drama"]), "cover")
 				if updated != "" && updated != address {

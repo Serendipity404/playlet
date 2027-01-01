@@ -222,7 +222,7 @@ class _CoverState extends State<Cover> {
   late Future<Uint8List?> image = load();
   Future<Uint8List?> load() async {
     if (widget.drama['source'] == 'playlet' ||
-        (widget.drama['cover'] ?? '') == '') {
+        (!widget.refreshHistory && (widget.drama['cover'] ?? '') == '')) {
       return null;
     }
     return widget.bridge.cover(

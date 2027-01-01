@@ -6,20 +6,20 @@
 
 ## 版本与下载
 
-已发布的版本可在 [GitHub Releases](https://github.com/Serendipity404/playlet/releases/latest) 下载。1.0.7 包含两个构建通道和三个平台。
+已发布的版本可在 [GitHub Releases](https://github.com/Serendipity404/playlet/releases/latest) 下载。1.0.8 包含两个构建通道和三个平台。
 
 | 文件 | 平台 | 通道 |
 | --- | --- | --- |
-| `Playlet-1.0.7-android-arm64-x64.apk` | Android 7.0+（arm64-v8a / x86_64） | 个人版 |
-| `Playlet-1.0.7-windows-x64-setup.exe` | Windows 10/11 x64（需要 WebView2 Runtime，未签名） | 个人版 |
-| `Playlet-1.0.7-linux-amd64.deb` | Debian/Ubuntu x64 | 个人版 |
-| `Playlet-1.0.7-family-android-arm64-x64.apk` | Android 7.0+（arm64-v8a / x86_64） | 家庭版 |
-| `Playlet-1.0.7-family-windows-x64-setup.exe` | Windows 10/11 x64（需要 WebView2 Runtime，未签名） | 家庭版 |
-| `Playlet-1.0.7-family-linux-amd64.deb` | Debian/Ubuntu x64 | 家庭版 |
+| `Playlet-1.0.8-android-arm64-x64.apk` | Android 7.0+（arm64-v8a / x86_64） | 个人版 |
+| `Playlet-1.0.8-windows-x64-setup.exe` | Windows 10/11 x64（需要 WebView2 Runtime，未签名） | 个人版 |
+| `Playlet-1.0.8-linux-amd64.deb` | Debian/Ubuntu x64 | 个人版 |
+| `Playlet-1.0.8-family-android-arm64-x64.apk` | Android 7.0+（arm64-v8a / x86_64） | 家庭版 |
+| `Playlet-1.0.8-family-windows-x64-setup.exe` | Windows 10/11 x64（需要 WebView2 Runtime，未签名） | 家庭版 |
+| `Playlet-1.0.8-family-linux-amd64.deb` | Debian/Ubuntu x64 | 家庭版 |
 
-在安装包所在目录运行 `sha256sum -c SHA256SUMS` 校验文件。Linux 可用 `sudo apt install ./Playlet-1.0.7-linux-amd64.deb` 安装程序和所需的系统依赖。
+在安装包所在目录运行 `sha256sum -c SHA256SUMS` 校验文件。Linux 可用 `sudo apt install ./Playlet-1.0.8-linux-amd64.deb` 安装程序和所需的系统依赖。
 
-1.0.7 更新双端播放界面，支持按站源类型保存默认音量和批量安装、更新、启用站源，并优化列表、封面与历史记录的加载。SupJav 通过站源管理更新至 1.0.1。仅提供网页线路的条目暂时无法原生播放。详见 [变更记录](CHANGELOG.md) 与 [验证记录](docs/source-playback-performance-verification.md)。
+1.0.8 修复红果短剧观看历史缺少封面的问题，保留原有集数和续播位置。详见 [变更记录](CHANGELOG.md) 与 [验证记录](docs/supjav-native-hongguo-history-verification.md)。
 
 ## 界面预览
 
