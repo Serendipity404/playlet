@@ -52,6 +52,7 @@ class Discover extends StatelessWidget {
       appBar: AppBar(
         title: const Brand(),
         actions: [
+          VisualPrivacyToggle(library),
           TextButton.icon(
             onPressed: () => choose(context),
             style: TextButton.styleFrom(
@@ -525,7 +526,7 @@ class _CatalogState extends State<_Catalog> {
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                Cover(library.bridge, drama),
+                                Cover(library, drama),
                                 if (badge != '')
                                   Positioned(
                                     top: 0,

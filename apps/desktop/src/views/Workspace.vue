@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, provide, ref, shallowRef } from 'vue'
 import {
   Bookmark, ChartNoAxesColumn, ChevronDown, Compass, Download, Heart, History, Layers, LogOut, Moon,
   Search, Settings, Sun, X,
@@ -9,7 +9,9 @@ import { preference, useLibrary } from '../services/library'
 import { channelLabel, isFamily } from '../services/core'
 import { appRelease } from '../services/appRelease'
 import { useRequest } from '../services/request'
+import { obscuresVisual, visualPrivacyContext, visualPrivacyKey } from '../services/visualPrivacy'
 import LoadState from '../components/LoadState.vue'
+import VisualPrivacyToggle from '../components/VisualPrivacyToggle.vue'
 import Discover from './Discover.vue'
 import Rankings from './Rankings.vue'
 import Library from './Library.vue'
@@ -44,6 +46,21 @@ function sourceFor(item: Drama) { return available.value.find(source => source.i
 const selected = ref('')
 const source = computed(() => available.value.find(item => item.id === selected.value))
 const dark = computed(() => preference(entries.value, 'theme') !== 'light')
+const privacyOverride = ref<boolean>()
+const privacyEnabled = computed(() => !isFamily && (privacyOverride.value ?? (preference(entries.value, visualPrivacyKey) !== false)))
+const privacyPending = computed(() => busy.value || loading.value)
+provide(visualPrivacyContext, {
+  enabled: privacyEnabled,
+  pending: privacyPending,
+  obscures: id => obscuresVisual(privacyEnabled.value, id, allSources.value),
+  async toggle() {
+    if (isFamily || privacyPending.value) return
+    const next = !privacyEnabled.value
+    if (next) privacyOverride.value = true
+    await prefer(visualPrivacyKey, next)
+    privacyOverride.value = error.value ? true : undefined
+  },
+})
 const page = ref<Page>('discover')
 const draft = ref('')
 const query = ref('')
@@ -142,6 +159,7 @@ function closePlayer() {
         </form>
         <div class="header-tools">
           <span class="pl-tag">{{ channelLabel }}</span>
+          <VisualPrivacyToggle />
           <button class="pl-icon" :title="dark ? '浅色模式' : '深色模式'" :aria-label="dark ? '浅色模式' : '深色模式'" :disabled="busy || loading" @click="prefer('theme', dark ? 'light' : 'dark')"><Sun v-if="dark" /><Moon v-else /></button>
         </div>
       </header>

@@ -107,7 +107,7 @@ class _ShelfState extends State<Shelf> {
                   width: 72,
                   height: 98,
                   child: Cover(
-                    library.bridge,
+                    library,
                     drama,
                     refreshHistory: kind == 'progress',
                   ),
@@ -182,6 +182,7 @@ class _ShelfState extends State<Shelf> {
     child: Scaffold(
       appBar: AppBar(
         title: const Text('片库'),
+        actions: [VisualPrivacyToggle(library)],
         bottom: const TabBar(
           tabs: [
             Tab(text: '历史'),

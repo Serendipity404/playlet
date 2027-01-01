@@ -122,16 +122,18 @@ func pair(t *testing.T, a, b device) invitation {
 	return i
 }
 
-func TestExchangeKeepsVolumeOnEachDevice(t *testing.T) {
+func TestExchangeKeepsDevicePreferencesLocal(t *testing.T) {
 	a, b := newDevice(t), newDevice(t)
 	for _, setting := range []struct {
 		device     device
 		volume     int
 		restricted int
-	}{{a, 0, 65}, {b, 100, 0}} {
+		privacy    bool
+	}{{a, 0, 65, false}, {b, 100, 0, true}} {
 		if err := setting.device.db.Merge(setting.device.session, []store.Record{
 			{Kind: "preference", Key: store.DefaultVolumePreference, Value: map[string]any{"value": setting.volume}, Updated: int64(setting.volume + 1)},
 			{Kind: "preference", Key: store.RestrictedVolumePreference, Value: map[string]any{"value": setting.restricted}, Updated: int64(setting.restricted + 1)},
+			{Kind: "preference", Key: store.VisualPrivacyPreference, Value: map[string]any{"value": setting.privacy}, Updated: 300},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -150,12 +152,14 @@ func TestExchangeKeepsVolumeOnEachDevice(t *testing.T) {
 		rows       []store.Record
 		volume     float64
 		restricted float64
-	}{{a.snapshot(t), 0, 65}, {b.snapshot(t), 100, 0}} {
+		privacy    bool
+	}{{a.snapshot(t), 0, 65, false}, {b.snapshot(t), 100, 0, true}} {
 		values := map[string]any{}
 		for _, row := range result.rows {
 			values[row.Key] = row.Value["value"]
 		}
-		if len(result.rows) != 3 || values["speed"] != 1.5 || values[store.DefaultVolumePreference] != result.volume || values[store.RestrictedVolumePreference] != result.restricted {
+		if len(result.rows) != 4 || values["speed"] != 1.5 || values[store.DefaultVolumePreference] != result.volume ||
+			values[store.RestrictedVolumePreference] != result.restricted || values[store.VisualPrivacyPreference] != result.privacy {
 			t.Fatalf("unexpected records after sync: %v", result.rows)
 		}
 	}

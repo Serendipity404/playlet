@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlet/core/core.dart';
+import 'package:playlet/features/brand.dart';
 import 'package:playlet/features/danmaku.dart';
 import 'package:playlet/features/library.dart';
 import 'package:playlet/features/player.dart';
@@ -379,6 +380,55 @@ void main() {
     );
     expect(bridge.requests('localPlayback'), isNotEmpty);
     expect(video.volumesAtPlay.single, 0);
+    await close(tester);
+  });
+
+  testWidgets(
+    'restricted media stays covered in feed and fullscreen until disabled',
+    (tester) async {
+      await show(tester, source: 'restricted', restricted: true, feed: true);
+      final filter = find.descendant(
+        of: find.byType(PrivateVisual),
+        matching: find.byType(ImageFiltered),
+      );
+      expect(tester.widget<ImageFiltered>(filter).enabled, isTrue);
+      expect(find.byIcon(Icons.visibility_outlined), findsOneWidget);
+      await close(tester);
+
+      await show(tester, source: 'restricted', restricted: true);
+      await tester.tap(find.byTooltip('全屏'));
+      tester.view.physicalSize = const Size(640, 360);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('退出全屏'), findsOneWidget);
+      expect(tester.widget<ImageFiltered>(filter).enabled, isTrue);
+      await tester.tap(find.byTooltip('限制级画面模糊已开启'));
+      await tester.pump();
+      expect(tester.widget<ImageFiltered>(filter).enabled, isFalse);
+      expect(find.byIcon(Icons.visibility_off_outlined), findsOneWidget);
+      expect(bridge.prefs[Library.visualPrivacyKey], false);
+      await close(tester);
+    },
+  );
+
+  testWidgets('offline playback reads the saved device privacy setting', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      source: 'restricted',
+      restricted: true,
+      offline: true,
+      prefs: {Library.visualPrivacyKey: false},
+    );
+    final filter = find.descendant(
+      of: find.byType(PrivateVisual),
+      matching: find.byType(ImageFiltered),
+    );
+    expect(tester.widget<ImageFiltered>(filter).enabled, isFalse);
+    await tester.tap(find.byTooltip('限制级画面模糊已关闭'));
+    await tester.pump();
+    expect(tester.widget<ImageFiltered>(filter).enabled, isTrue);
+    expect(bridge.prefs[Library.visualPrivacyKey], true);
     await close(tester);
   });
 

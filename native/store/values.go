@@ -5,12 +5,25 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 var (
-	validSource = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
-	validID     = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,255}$`)
+	validSource    = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
+	validID        = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,255}$`)
+	chaoliuDramaID = regexp.MustCompile(`^[A-Za-z0-9-]+_content/[0-9]+/(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})+$`)
 )
+
+func validDramaID(source, id string) bool {
+	if validID.MatchString(id) {
+		return true
+	}
+	if source != "chaoliu" || len(id) > 256 || !chaoliuDramaID.MatchString(id) {
+		return false
+	}
+	slug, _ := url.PathUnescape(id[strings.LastIndexByte(id, '/')+1:])
+	return slug != "." && slug != ".." && !strings.ContainsAny(slug, `/\`) && strings.IndexFunc(slug, unicode.IsControl) == -1
+}
 
 // JSON numbers cross the client bridge as doubles, including IDs and times.
 const maxSafeInteger = 1<<53 - 1
@@ -60,7 +73,7 @@ func cleanValue(r Record) (map[string]any, error) {
 	}
 	source, rest, _ := strings.Cut(r.Key, ":")
 	id, chapter, hasChapter := strings.Cut(rest, ":")
-	if !validSource.MatchString(source) || !validID.MatchString(id) {
+	if !validSource.MatchString(source) || !validDramaID(source, id) {
 		return nil, errInput
 	}
 	switch r.Kind {
@@ -147,6 +160,7 @@ func publicCover(raw string) string {
 // DefaultVolumePreference belongs to the current device and account.
 const DefaultVolumePreference = "defaultVolume"
 const RestrictedVolumePreference = "restrictedDefaultVolume"
+const VisualPrivacyPreference = "visualPrivacy"
 
 func cleanPreference(r Record) (map[string]any, error) {
 	v := r.Value["value"]
@@ -157,7 +171,7 @@ func cleanPreference(r Record) (map[string]any, error) {
 	case "source":
 		source, _ := v.(string)
 		valid = validSource.MatchString(source)
-	case "danmaku":
+	case "danmaku", VisualPrivacyPreference:
 		_, valid = v.(bool)
 	case "speed":
 		n, ok := number(v)

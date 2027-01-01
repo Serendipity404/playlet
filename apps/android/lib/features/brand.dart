@@ -1,8 +1,10 @@
 import 'dart:typed_data';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
 import '../core/core.dart';
+import 'library.dart';
 
 const accent = Color(0xffedb481);
 const playletInk = Color(0xff26180e);
@@ -204,14 +206,77 @@ class Brand extends StatelessWidget {
   );
 }
 
+class VisualPrivacyToggle extends StatelessWidget {
+  const VisualPrivacyToggle(this.library, {super.key});
+  final Library library;
+
+  @override
+  Widget build(BuildContext context) {
+    if (library.bridge.family) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: library,
+      builder: (context, _) => IconButton(
+        tooltip: library.visualPrivacy ? '限制级画面模糊已开启' : '限制级画面模糊已关闭',
+        isSelected: library.visualPrivacy,
+        icon: const Icon(Icons.visibility_off_outlined, size: 20),
+        selectedIcon: const Icon(Icons.visibility_outlined, size: 20),
+        onPressed: library.privacySaving
+            ? null
+            : () async {
+                try {
+                  await library.toggleVisualPrivacy();
+                } catch (_) {
+                  if (context.mounted) feedbackMessage(context, '模糊设置保存失败');
+                }
+              },
+      ),
+    );
+  }
+}
+
+class PrivateVisual extends StatelessWidget {
+  const PrivateVisual(
+    this.library,
+    this.source, {
+    required this.child,
+    super.key,
+  });
+  final Library library;
+  final String source;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: library,
+    child: child,
+    builder: (context, child) {
+      final obscured = library.obscures(source);
+      return ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ImageFiltered(
+              enabled: obscured,
+              imageFilter: ImageFilter.blur(sigmaX: 32, sigmaY: 32),
+              child: child,
+            ),
+            if (obscured)
+              const IgnorePointer(child: ColoredBox(color: Color(0xe61b1d22))),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 class Cover extends StatefulWidget {
   const Cover(
-    this.bridge,
+    this.library,
     this.drama, {
     this.refreshHistory = false,
     super.key,
   });
-  final Core bridge;
+  final Library library;
   final Json drama;
   final bool refreshHistory;
   @override
@@ -225,7 +290,7 @@ class _CoverState extends State<Cover> {
         (!widget.refreshHistory && (widget.drama['cover'] ?? '') == '')) {
       return null;
     }
-    return widget.bridge.cover(
+    return widget.library.bridge.cover(
       widget.drama,
       refreshHistory: widget.refreshHistory,
     );
@@ -270,11 +335,15 @@ class _CoverState extends State<Cover> {
         final bytes = snapshot.data;
         if (bytes == null) return empty;
         if (bytes.isEmpty) return unavailable;
-        return Image.memory(
-          bytes,
-          fit: BoxFit.cover,
-          cacheWidth: 480,
-          errorBuilder: (_, _, _) => unavailable,
+        return PrivateVisual(
+          widget.library,
+          widget.drama['source'] ?? '',
+          child: Image.memory(
+            bytes,
+            fit: BoxFit.cover,
+            cacheWidth: 480,
+            errorBuilder: (_, _, _) => unavailable,
+          ),
         );
       },
     );

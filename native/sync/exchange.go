@@ -166,7 +166,15 @@ func (m *Manager) exchange(session string, p *pairing, host *hostConfig, invite 
 }
 
 func devicePreference(record store.Record) bool {
-	return record.Kind == "preference" && (record.Key == store.DefaultVolumePreference || record.Key == store.RestrictedVolumePreference)
+	if record.Kind != "preference" {
+		return false
+	}
+	switch record.Key {
+	case store.DefaultVolumePreference, store.RestrictedVolumePreference, store.VisualPrivacyPreference:
+		return true
+	default:
+		return false
+	}
 }
 
 // Bound the count, individual JSON records and overall frame before allocating

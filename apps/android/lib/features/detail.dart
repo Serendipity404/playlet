@@ -84,7 +84,10 @@ class _DetailState extends State<_Detail> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(library.sourceName(widget.drama))),
+    appBar: AppBar(
+      title: Text(library.sourceName(widget.drama)),
+      actions: [VisualPrivacyToggle(library)],
+    ),
     body: SafeArea(
       child: FutureBuilder(
         future: detail,
@@ -157,7 +160,7 @@ class _DetailState extends State<_Detail> {
                               child: SizedBox(
                                 width: compact ? 84 : 110,
                                 height: compact ? 122 : 156,
-                                child: Cover(library.bridge, drama),
+                                child: Cover(library, drama),
                               ),
                             ),
                             const SizedBox(width: 16),

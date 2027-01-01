@@ -22,7 +22,7 @@ import (
 	lansync "playlet/sync"
 )
 
-const Version = "1.0.8"
+const Version = "1.0.9"
 
 // Channel is set at link time with -X playlet/service.Channel=family.
 var Channel = "personal"

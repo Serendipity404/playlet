@@ -23,6 +23,79 @@ func TestModuleChapterProgressKeyRoundTrip(t *testing.T) {
 	}
 }
 
+func TestChaoliuProgressRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "playlet.sqlite")
+	s := openStore(t, path)
+	owner, _ := signIn(t, s, "register", "alpha")
+	const id = "chinese_content/342723/DASS-960"
+	const key = "chaoliu:" + id + ":main"
+	drama := map[string]any{"id": "chaoliu:" + id, "sourceId": id, "source": "chaoliu", "title": "Fixture"}
+	value := map[string]any{"drama": drama, "chapterId": key, "index": 1, "durationMs": 12000, "positionMs": 5000}
+	params := map[string]any{"session": owner, "kind": "progress", "key": key, "value": value}
+	call(t, s, "save", params)
+	value["positionMs"] = 9000
+	call(t, s, "save", params)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s = openStore(t, path)
+	owner, _ = signIn(t, s, "login", "alpha")
+	rows, err := s.Snapshot(owner)
+	if err != nil || len(rows) != 1 || rows[0].Key != key || rows[0].Value["chapterId"] != key || rows[0].Value["positionMs"] != float64(9000) {
+		t.Fatalf("progress after restart: %v, %v", rows, err)
+	}
+	peer := openStore(t, filepath.Join(t.TempDir(), "peer.sqlite"))
+	remote, _ := signIn(t, peer, "register", "beta")
+	if err := peer.Merge(remote, rows); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := peer.Snapshot(remote)
+	if err != nil || len(copied) != 1 || copied[0].Key != key || copied[0].Value["positionMs"] != float64(9000) {
+		t.Fatalf("synchronized progress: %v, %v", copied, err)
+	}
+	params["session"] = owner
+	call(t, s, "forget", params)
+	deleted, err := s.Snapshot(owner)
+	if err != nil || len(deleted) != 1 || !deleted[0].Deleted {
+		t.Fatalf("progress tombstone: %v, %v", deleted, err)
+	}
+	if err := peer.Merge(remote, deleted); err != nil {
+		t.Fatal(err)
+	}
+	remaining := call(t, peer, "library", map[string]any{"session": remote}).(map[string]any)["items"].([]Record)
+	if len(remaining) != 0 {
+		t.Fatalf("deleted progress is visible: %v", remaining)
+	}
+}
+
+func TestChaoliuProgressKeyValidation(t *testing.T) {
+	const path = "chinese_content/342723/"
+	for _, tt := range []struct {
+		source, id, chapter string
+		valid               bool
+	}{
+		{"chaoliu", path + "DASS-%E4%B8%AD", "main", true},
+		{"chaoliu", path + strings.Repeat("a", 256-len(path)), "main", true},
+		{"chaoliu", path + strings.Repeat("a", 257-len(path)), "main", false},
+		{"chaoliu", path + "%2e%2e", "main", false},
+		{"chaoliu", path + "a%2fb", "main", false},
+		{"chaoliu", path + "a%5Cb", "main", false},
+		{"chaoliu", path + "a%00b", "main", false},
+		{"chaoliu", path + "a%2", "main", false},
+		{"chaoliu", path + "a?token=x", "main", false},
+		{"chaoliu", "chinese_content/not-a-number/a", "main", false},
+		{"chaoliu", path + "slug", "not:main", false},
+		{"hongguo", path + "slug", "main", false},
+		{"hongguo", "7722809479158320153", "ep-1", true},
+	} {
+		key := tt.source + ":" + tt.id + ":" + tt.chapter
+		if _, err := cleanValue(Record{Kind: "progress", Key: key, Deleted: true}); (err == nil) != tt.valid {
+			t.Errorf("key %q valid = %v, want %v", key, err == nil, tt.valid)
+		}
+	}
+}
+
 func TestPlaybackPreferences(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "playlet.sqlite")
 	s := openStore(t, path)

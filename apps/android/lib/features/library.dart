@@ -29,6 +29,39 @@ class Library extends ChangeNotifier {
   List<Json> _records = [];
   int _revision = 0;
   bool _disposed = false;
+  bool? _privacyOverride;
+  bool _privacySaving = false;
+
+  static const visualPrivacyKey = 'visualPrivacy';
+  bool get visualPrivacy =>
+      !bridge.family &&
+      (_privacyOverride ??
+          (value('preference', visualPrivacyKey)?['value'] != false));
+  bool get privacySaving => _privacySaving;
+
+  bool obscures(String sourceId) {
+    if (!visualPrivacy || sourceId == 'playlet') return false;
+    final source = sources.where((item) => item['id'] == sourceId).firstOrNull;
+    return source == null || source['adult'] == true;
+  }
+
+  Future<void> toggleVisualPrivacy() async {
+    if (_privacySaving || bridge.family) return;
+    final next = !visualPrivacy;
+    _privacySaving = true;
+    if (next) _privacyOverride = true;
+    notifyListeners();
+    try {
+      await preference(visualPrivacyKey, next);
+      _privacyOverride = next;
+    } catch (_) {
+      _privacyOverride = true;
+      rethrow;
+    } finally {
+      _privacySaving = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
 
   Future<void> load() async {
     sources = items(await bridge.call('sources'));

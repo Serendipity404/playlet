@@ -12,12 +12,15 @@ import type { Entry, Plan, Playback, Source } from '../services/media'
 import { activeQuality, danmakuLoader, defaultVolume, episodeAt, feedStepForKey, feedStepForWheel, loadPlan, playbackUrl, playerPreferences, usesHls } from '../services/playback'
 import { message } from '../services/request'
 import { needsVerification } from '../services/sourceSession'
+import { useVisualPrivacy } from '../services/visualPrivacy'
 import DanmakuOverlay from '../components/DanmakuOverlay.vue'
 import CastPanel from '../components/CastPanel.vue'
 import SourceVerification from '../components/SourceVerification.vue'
+import VisualPrivacyToggle from '../components/VisualPrivacyToggle.vue'
 
 const props = defineProps<Playback & { source?: Source; entries: Entry[] }>()
 const emit = defineEmits<{ close: [] }>()
+const privacy = useVisualPrivacy()
 const root = ref<HTMLElement>()
 const video = ref<HTMLVideoElement>()
 // The cursor addresses the visible list. A single offline job keeps its original source index.
@@ -545,7 +548,7 @@ onBeforeUnmount(() => {
 <template>
   <section ref="root" class="cinema" :class="{ feed: feedMode, locked }" tabindex="-1" aria-label="视频播放器" @keydown="keydown" @mousemove="reveal">
     <main class="stage" :class="{ idle: !locked && playing && !visible && !busy && !panel && !scrub }">
-      <video ref="video" playsinline @click="toggle" />
+      <video ref="video" playsinline :class="{ 'private-video': privacy?.obscures(drama.source) }" @click="toggle" />
       <DanmakuOverlay v-if="canDanmaku && plan && duration && video" :key="plan.session"
         :session="plan.session" :duration="duration" :video="video" :load="loadDanmaku"
         :enabled="prefs.danmaku && !casting" :locked="locked" :opacity="prefs.danmakuOpacity" :size="prefs.danmakuSize" />
@@ -555,6 +558,7 @@ onBeforeUnmount(() => {
         <strong>{{ drama.title }}</strong>
         <span v-if="feedMode" class="feed-episode">第 {{ index }} / {{ chapters.length }} 集</span>
         <span v-else>{{ local ? `离线 · 第 ${current.index} 集` : episode }}</span>
+        <VisualPrivacyToggle />
       </header>
       <div v-if="!locked && panel === 'preferences'" class="options preferences" aria-label="播放设置">
         <label v-if="!local && plan?.qualities?.length">清晰度
@@ -642,10 +646,11 @@ onBeforeUnmount(() => {
 .feed-head strong { flex:1; min-width:0; }
 .feed-head .feed-episode { display:block; max-width:none; color:#b7b8bf; white-space:nowrap; }
 video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.private-video { filter:blur(40px); opacity:.12; }
 header,footer { position:absolute; inset-inline:0; padding:18px 22px; transition:opacity .22s; }
 header,.bar,.control-group,.actions,.rail-title { display:flex; align-items:center; gap:8px; }
 header { top:0; padding-bottom:42px; background:linear-gradient(#000c,transparent); pointer-events:none; }
-header button { pointer-events:auto; flex:none; }
+header :deep(button) { pointer-events:auto; flex:none; }
 button[aria-expanded=true] { color:var(--accent); }
 .options { position:absolute; top:72px; right:16px; z-index:4; width:min(340px,calc(100% - 32px)); max-height:calc(100% - 84px); overflow:auto; border-radius:16px; background:#202127f7; box-shadow:0 10px 40px #0006; padding:18px; color-scheme:dark }
 .options label { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:15px }

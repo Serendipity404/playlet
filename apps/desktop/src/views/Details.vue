@@ -4,6 +4,7 @@ import { Bookmark, Download, Heart, Play, X } from 'lucide-vue-next'
 import Cover from '../components/Cover.vue'
 import LoadState from '../components/LoadState.vue'
 import SourceVerification from '../components/SourceVerification.vue'
+import VisualPrivacyToggle from '../components/VisualPrivacyToggle.vue'
 import { downloadEntries, elapsed, historyByDrama, playbackAt, type Detail, type Drama, type Entry, type Mark } from '../services/media'
 import { call } from '../services/core'
 import { message, useRequest } from '../services/request'
@@ -57,7 +58,10 @@ onMounted(() => {
 <template>
   <dialog ref="dialog" aria-labelledby="detail-title" @cancel.prevent="dismiss" @click.self="dismiss">
     <article>
-      <button class="pl-icon close" aria-label="关闭详情" autofocus @click="dismiss"><X aria-hidden="true" /></button>
+      <div class="detail-tools">
+        <VisualPrivacyToggle />
+        <button class="pl-icon" aria-label="关闭详情" autofocus @click="dismiss"><X aria-hidden="true" /></button>
+      </div>
       <div class="pl-panel summary">
         <Cover class="detail-cover" :drama="item" />
         <div class="details">
@@ -110,7 +114,8 @@ onMounted(() => {
 dialog { width:min(810px,94vw); max-height:88vh; color:inherit; background:var(--bg); border:1px solid var(--line); padding:0; border-radius:14px; box-shadow:0 18px 70px #0007 }
 dialog::backdrop { background:#12100db5 }
 article { padding:clamp(14px,3vw,30px); overflow-wrap:anywhere }
-.close { position:absolute; top:10px; right:10px; z-index:1; background:var(--panel); border:1px solid var(--line) }
+.detail-tools { position:absolute; top:10px; right:10px; z-index:1; display:flex; gap:6px }
+.detail-tools :deep(.pl-icon) { background:var(--panel); border:1px solid var(--line) }
 .summary { display:grid; grid-template-columns:minmax(90px,130px) minmax(0,1fr); grid-template-rows:auto 1fr; grid-template-areas:'cover details' 'cover actions'; gap:14px clamp(12px,3vw,24px); align-items:start; padding-right:clamp(28px,4vw,42px); margin-bottom:18px }
 .detail-cover { grid-area:cover }
 .details { grid-area:details }

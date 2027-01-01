@@ -1084,6 +1084,7 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
                           ),
                         ),
                       ),
+                      VisualPrivacyToggle(_library),
                       if (_feedCapable && !_fullscreen)
                         IconButton(
                           tooltip: _feedMode ? '退出刷剧模式' : '进入刷剧模式',
@@ -1244,7 +1245,11 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
                 Center(
                   child: AspectRatio(
                     aspectRatio: video.value.aspectRatio,
-                    child: VideoPlayer(video),
+                    child: PrivateVisual(
+                      _library,
+                      widget.drama['source'] ?? '',
+                      child: VideoPlayer(video),
+                    ),
                   ),
                 ),
               if (ready && _hasComments)
